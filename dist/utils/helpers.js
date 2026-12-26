@@ -125,3 +125,21 @@ export function friendlyDbError(e, fallback = 'خطا در ذخیرهٔ اطلا
     if (msg) console.error('[db]', msg);
     return knownDbError(e) || fallback;
 }
+
+/** 2026-12-25: پیام خوانا برای خطاهای اعتبارسنجی zod — شامل نام فیلد (مسیر)
+ *  و ترجمه فارسی نام فیلدهای شناخته‌شده. قبلاً فقط «Required» برمی‌گشت و مدیر
+ *  نمی‌دانست کدام فیلد مشکل دارد. */
+export function zodIssuesMessage(err) {
+    try {
+        const issues = (err && err.issues) || [];
+        if (!issues.length) return 'اطلاعات ارسالی نامعتبر است';
+        return issues.slice(0, 3).map((i) => {
+            const field = (i.path || []).join('.');
+            const fa = DB_FIELD_FA[field] || field;
+            const what = i.message === 'Required' ? 'الزامی است' : i.message === 'Too small: expected string to have >=2 characters' ? 'باید حداقل ۲ نویسه باشد' : i.message;
+            return fa ? `${fa} ${what}` : `${field || 'بدنه'} ${what}`;
+        }).join('، ');
+    } catch {
+        return 'اطلاعات ارسالی نامعتبر است';
+    }
+}

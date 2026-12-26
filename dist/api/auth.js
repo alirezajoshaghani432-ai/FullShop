@@ -4,9 +4,14 @@ import { z } from 'zod';
 import db from '../db/index.js';
 import { signToken } from '../utils/jwt.js';
 import { authRequired } from '../middleware/auth.js';
-import { logActivity } from '../utils/helpers.js';
+import { logActivity , zodIssuesMessage } from '../utils/helpers.js';
 import { smsEnabled, sendOtp, notifyUserRegistered } from '../utils/sms.js';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
+// 2026-12-26 (بخش دهم): 2FA مدیران + نشست + تاریخچه/محدودیت ورود
+import { adminNeeds2fa, verify2faLogin, loginAttemptsLeft, recordLoginFail, clearLoginFails, logLoginAttempt, checkSuspiciousLogin } from './security.js';
+import { createAdminSession } from '../utils/sessions.js';
+import { signChallengeToken, verifyChallengeToken } from '../utils/jwt.js';
+import { pushNotification } from './admin-ops.js';
 const auth = new Hono();
 const loginSchema = z.object({
     email: z.string().trim().max(190, 'ایمیل بیش از حد طولانی است').email('ایمیل معتبر نیست'),
@@ -57,7 +62,7 @@ auth.post('/otp/send', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = phoneSchema.safeParse(body);
     if (!parsed.success) {
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     }
     const phone = normalizeIranPhone(parsed.data.phone);
     const blocked = db.prepare(`SELECT status FROM users WHERE phone = ?`).get(phone);
@@ -105,7 +110,7 @@ auth.post('/otp/verify', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = otpVerifySchema.safeParse(body);
     if (!parsed.success) {
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     }
     const { phone, code } = parsed.data;
     const row = db.prepare(`SELECT * FROM otp_codes WHERE phone = ? AND is_used = 0 AND expires_at > datetime('now') ORDER BY id DESC LIMIT 1`).get(phone);
@@ -156,11 +161,20 @@ auth.post('/login', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     }
     const { email, password } = parsed.data;
+    const ip = c.req.header('x-forwarded-for') || 'local';
+    const ua = c.req.header('user-agent') || '';
+    // محدودیت تلاش ورود (بخش دهم): ۵ خطا در ۱۵ دقیقه → قفل موقت حساب
+    if (loginAttemptsLeft(email) <= 0) {
+        logLoginAttempt(null, email, false, ip, ua, 'locked_too_many_failures');
+        return c.json({ success: false, message: 'به دلیل تلاش‌های ناموفق مکرر، ورود این حساب موقتاً قفل شده است. ۱۵ دقیقه دیگر دوباره تلاش کنید', code: 429 }, 429);
+    }
     const user = db.prepare(`SELECT * FROM users WHERE email = ?`).get(email);
     if (!user) {
+        recordLoginFail(email);
+        logLoginAttempt(null, email, false, ip, ua, 'bad_credentials');
         return c.json({ success: false, message: 'ایمیل یا رمز عبور اشتباه است', code: 401 }, 401);
     }
     if (user.status === 'blocked') {
@@ -168,14 +182,25 @@ auth.post('/login', async (c) => {
     }
     const ok = bcrypt.compareSync(password, user.password);
     if (!ok) {
+        recordLoginFail(email);
+        logLoginAttempt(user.id, email, false, ip, ua, 'bad_password');
         return c.json({ success: false, message: 'ایمیل یا رمز عبور اشتباه است', code: 401 }, 401);
     }
-    const token = signToken({ id: user.id, email: user.email, role: user.role, full_name: user.full_name });
+    // 2026-12-26: مدیر با 2FA فعال → گام دوم الزامی (نقش‌های مشتری بی‌تأثیر)
+    if (adminNeeds2fa(user)) {
+        logLoginAttempt(user.id, email, false, ip, ua, '2fa_challenge_issued');
+        return c.json({
+            success: true,
+            data: { need_2fa: true, challenge_token: signChallengeToken({ id: user.id, email: user.email, role: user.role, full_name: user.full_name }) },
+            message: 'کد احراز هویت دومرحله‌ای را وارد کنید',
+            code: 200
+        });
+    }
+    const token = issueAdminOrCustomerToken(user, ip, ua);
     logActivity({
         user_id: user.id, user_name: user.full_name, action: 'login',
         entity_type: 'user', entity_id: user.id,
-        ip_address: c.req.header('x-forwarded-for') || 'local',
-        user_agent: c.req.header('user-agent') || ''
+        ip_address: ip, user_agent: ua
     });
     return c.json({
         success: true,
@@ -190,11 +215,55 @@ auth.post('/login', async (c) => {
         code: 200
     });
 });
+
+// صدور توکن + ثبت نشست (فقط مدیران jti/نشست دارند) + لاگ و هشدار دستگاه جدید
+function issueAdminOrCustomerToken(user, ip, ua) {
+    let payload = { id: user.id, email: user.email, role: user.role, full_name: user.full_name };
+    if (user.role === 'admin') {
+        payload.jti = randomUUID();
+        createAdminSession(user.id, payload.jti, ip, ua);
+    }
+    clearLoginFails(user.email);
+    logLoginAttempt(user.id, user.email, true, ip, ua, null);
+    if (user.role === 'admin' && checkSuspiciousLogin(user.id, ip, ua)) {
+        pushNotification('security', 'ورود از دستگاه جدید', `${user.full_name} از IP ${ip} وارد پنل شد`, 'user', user.id);
+    }
+    return signToken(payload);
+}
+
+// گام دوم ورود مدیران دارای 2FA
+auth.post('/2fa/verify', async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = z.object({
+        challenge_token: z.string().min(10),
+        code: z.string().trim().min(5, 'کد معتبر نیست').max(12, 'کد معتبر نیست')
+    }).safeParse(body);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
+    const ch = verifyChallengeToken(parsed.data.challenge_token);
+    if (!ch) return c.json({ success: false, message: 'نشست تأیید دومرحله‌ای منقضی شده است — دوباره وارد شوید', code: 401 }, 401);
+    const user = db.prepare(`SELECT * FROM users WHERE id = ? AND role = 'admin'`).get(ch.id);
+    if (!user || user.status === 'blocked') return c.json({ success: false, message: 'حساب یافت نشد یا مسدود است', code: 403 }, 403);
+    const r = verify2faLogin(user, parsed.data.code);
+    if (!r.ok) {
+        logLoginAttempt(user.id, user.email, false, c.req.header('x-forwarded-for') || 'local', c.req.header('user-agent') || '', 'bad_2fa_code');
+        return c.json({ success: false, message: 'کد وارد‌شده درست نیست', code: 401 }, 401);
+    }
+    const ip = c.req.header('x-forwarded-for') || 'local';
+    const ua = c.req.header('user-agent') || '';
+    const token = issueAdminOrCustomerToken(user, ip, ua);
+    logActivity({ user_id: user.id, user_name: user.full_name, action: 'login', entity_type: 'user', entity_id: user.id, details: { via: '2fa:' + r.via }, ip_address: ip, user_agent: ua });
+    return c.json({
+        success: true,
+        data: { token, user: { id: user.id, email: user.email, full_name: user.full_name, role: user.role, phone: user.phone, company: user.company } },
+        message: 'ورود موفقیت‌آمیز',
+        code: 200
+    });
+});
 auth.post('/register', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = registerSchema.safeParse(body);
     if (!parsed.success) {
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     }
     const { email, password, full_name, phone, company } = parsed.data;
     const existing = db.prepare(`SELECT id FROM users WHERE email = ?`).get(email);
@@ -212,6 +281,8 @@ auth.post('/register', async (c) => {
     });
     // 2026-11-26: welcome SMS (پنل پیامک → «ثبت‌نام کاربر جدید»)
     if (phone) notifyUserRegistered({ full_name, phone });
+    // 2026-12-26: ایمیل خوش‌آمد (فقط اگر ایمیل واقعی ثبت شده باشد — صف‌بندی‌شده)
+    import('../utils/email.js').then(m => m.notifyWelcome({ id: userId, email, full_name })).catch(() => { });
     return c.json({
         success: true,
         data: { token, user: { id: userId, email, full_name, role: 'customer', phone, company } },
@@ -258,7 +329,7 @@ auth.post('/set-password', authRequired, async (c) => {
     });
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const dbUser = db.prepare(`SELECT * FROM users WHERE id = ?`).get(user.id);
     if (!dbUser)
         return c.json({ success: false, message: 'کاربر یافت نشد', code: 404 }, 404);
@@ -289,7 +360,7 @@ auth.put('/profile', authRequired, async (c) => {
     });
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     }
     const d = parsed.data;
     db.prepare(`UPDATE users SET full_name=?, phone=?, company=?, address=?, city=?, postal_code=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(d.full_name, d.phone || null, d.company || null, d.address || null, d.city || null, d.postal_code || null, user.id);
@@ -302,7 +373,7 @@ auth.post('/change-password', authRequired, async (c) => {
     const schema = z.object({ old_password: z.string().min(1), new_password: z.string().min(6, 'رمز جدید حداقل 6 کاراکتر').max(128, 'رمز عبور بیش از حد طولانی است') });
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     }
     const dbUser = db.prepare(`SELECT * FROM users WHERE id = ?`).get(user.id);
     if (!dbUser)

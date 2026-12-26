@@ -1,4 +1,5 @@
 import { getAllSettings, resolveSiteBaseUrl, toAbsoluteUrl } from '../../utils/helpers.js';
+import { analyticsHead } from '../../utils/analytics-head.js';
 import { ncImg } from '../../utils/img.js';
 import { getBlocks, getHomePages } from '../../api/content.js';
 import { getChannels, primaryChannel } from '../../utils/contact.js';
@@ -143,6 +144,8 @@ export function siteLayout(opts, content) {
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 ${opts.torobHead ? opts.torobHead + '\n' : ''}<meta name="theme-color" content="#1d6ef5">
+${analyticsHead(settings)}
+<script defer src="/static/js/ncp-social.js"></script>
 <title>${escapeHtml(fullTitle)}</title>
 <meta name="description" content="${escapeHtml(ogDesc)}">
 <meta name="robots" content="index, follow">${metaKeywords}

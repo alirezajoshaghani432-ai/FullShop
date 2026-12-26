@@ -3,8 +3,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import db from '../db/index.js';
-import { adminRequired } from '../middleware/auth.js';
-import { logActivity } from '../utils/helpers.js';
+import { adminRequired, requirePerm } from '../middleware/auth.js';
+import { logActivity , zodIssuesMessage } from '../utils/helpers.js';
 
 const content = new Hono();
 
@@ -66,12 +66,12 @@ const blockSchema = z.object({
     message: 'حداقل عنوان یا تصویر بنر باید وارد شود'
 });
 
-content.post('/admin/blocks', adminRequired, async (c) => {
+content.post('/admin/blocks', requirePerm('content.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const parsed = blockSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     const r = db.prepare(`INSERT INTO site_blocks (page, section, icon, image, title, description, href, sort_order, is_active)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -80,13 +80,13 @@ content.post('/admin/blocks', adminRequired, async (c) => {
     return c.json({ success: true, data: { id: r.lastInsertRowid }, message: 'بلوک ایجاد شد', code: 200 });
 });
 
-content.put('/admin/blocks/:id', adminRequired, async (c) => {
+content.put('/admin/blocks/:id', requirePerm('content.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
     const parsed = blockSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     if (!db.prepare(`SELECT id FROM site_blocks WHERE id = ?`).get(id))
         return c.json({ success: false, message: 'بلوک یافت نشد', code: 404 }, 404);
@@ -99,7 +99,7 @@ content.put('/admin/blocks/:id', adminRequired, async (c) => {
     return c.json({ success: true, message: 'بلوک به‌روزرسانی شد', code: 200 });
 });
 
-content.delete('/admin/blocks/:id', adminRequired, (c) => {
+content.delete('/admin/blocks/:id', requirePerm('content.write'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     db.prepare(`DELETE FROM site_blocks WHERE id = ?`).run(id);
@@ -126,12 +126,12 @@ const pageSchema = z.object({
     is_active: z.coerce.number().int().min(0).max(1).optional().default(1)
 });
 
-content.post('/admin/pages', adminRequired, async (c) => {
+content.post('/admin/pages', requirePerm('content.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const parsed = pageSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     const r = db.prepare(`INSERT INTO site_pages (page, section, title, subtitle, body, seo_title, seo_description, seo_keywords, is_active)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -149,13 +149,13 @@ content.post('/admin/pages', adminRequired, async (c) => {
     return c.json({ success: true, data: { id: r.lastInsertRowid }, message: 'صفحه ذخیره شد', code: 200 });
 });
 
-content.put('/admin/pages/:id', adminRequired, async (c) => {
+content.put('/admin/pages/:id', requirePerm('content.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
     const parsed = pageSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     if (!db.prepare(`SELECT id FROM site_pages WHERE id = ?`).get(id))
         return c.json({ success: false, message: 'صفحه یافت نشد', code: 404 }, 404);
@@ -172,7 +172,7 @@ content.put('/admin/pages/:id', adminRequired, async (c) => {
     return c.json({ success: true, message: 'صفحه به‌روزرسانی شد', code: 200 });
 });
 
-content.delete('/admin/pages/:id', adminRequired, (c) => {
+content.delete('/admin/pages/:id', requirePerm('content.write'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     db.prepare(`DELETE FROM site_pages WHERE id = ?`).run(id);
@@ -241,7 +241,7 @@ content.get('/admin/home-pages', adminRequired, (c) => {
     const items = db.prepare(`SELECT * FROM home_pages ORDER BY sort_order ASC, id ASC`).all();
     return c.json({ success: true, data: items, code: 200 });
 });
-content.post('/admin/home-pages', adminRequired, async (c) => {
+content.post('/admin/home-pages', requirePerm('content.write'), async (c) => {
     const user = c.get('user');
     const parsed = homePageSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success)
@@ -255,7 +255,7 @@ content.post('/admin/home-pages', adminRequired, async (c) => {
     logActivity({ user_id: user?.id, user_name: user?.full_name, action: 'create', entity_type: 'home_page', entity_id: r.lastInsertRowid, details: d.title });
     return c.json({ success: true, message: 'صفحه هوم ایجاد شد', data: { id: r.lastInsertRowid }, code: 201 }, 201);
 });
-content.put('/admin/home-pages/:id', adminRequired, async (c) => {
+content.put('/admin/home-pages/:id', requirePerm('content.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id'));
     const row = db.prepare(`SELECT id FROM home_pages WHERE id = ?`).get(id);
@@ -283,7 +283,7 @@ content.put('/admin/home-pages/:id', adminRequired, async (c) => {
     logActivity({ user_id: user?.id, user_name: user?.full_name, action: 'update', entity_type: 'home_page', entity_id: id });
     return c.json({ success: true, message: 'بروزرسانی شد', code: 200 });
 });
-content.delete('/admin/home-pages/:id', adminRequired, (c) => {
+content.delete('/admin/home-pages/:id', requirePerm('content.write'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id'));
     db.prepare(`DELETE FROM home_pages WHERE id = ?`).run(id);

@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import db from '../db/index.js';
-import { adminRequired } from '../middleware/auth.js';
-import { logActivity, friendlyDbError } from '../utils/helpers.js';
+import { adminRequired, requirePerm } from '../middleware/auth.js';
+import { logActivity, friendlyDbError , zodIssuesMessage } from '../utils/helpers.js';
 import { catVisSql, visibleCats } from '../utils/catvis.js';
 import { searchClause } from '../utils/search.js';
 import { findActiveProductBySlug, resolveProductImages, isValidRasterImageUrl } from '../utils/torob.js';
@@ -23,6 +23,16 @@ function attachImageSrcset(it) {
     return it;
 }
 const products = new Hono();
+
+function compareCard(p) {
+    return {
+        id: p.id, name: p.name, slug: p.slug, price: p.price, discount_price: p.discount_price,
+        stock: p.stock, image: p.image, sku: p.sku, category_id: p.category_id,
+        category_name: p.category_name || null,
+        specs: (() => { try { return JSON.parse(p.specs || '{}'); } catch { return {}; } })()
+    };
+}
+
 // Collect a category id and all of its descendant ids (nested subcategories)
 export function categoryDescendantIds(rootId) {
     const ids = [rootId];
@@ -169,7 +179,7 @@ products.get('/brands', (c) => {
 //  vanished from the panel and could never be re-activated. This endpoint
 //  returns EVERY product (active + inactive, no 100 cap) for the panel only.
 // =====================================================================
-products.get('/admin/list', adminRequired, (c) => {
+products.get('/admin/list', requirePerm('products.view'), (c) => {
     const status = c.req.query('status') || '';
     const where = [];
     const params = [];
@@ -200,7 +210,7 @@ products.get('/admin/list', adminRequired, (c) => {
 });
 // Admin: one-click activate / deactivate. Deactivating NEVER deletes anything —
 // the product only disappears from the public site and can be re-activated.
-products.patch('/:id/status', adminRequired, async (c) => {
+products.patch('/:id/status', requirePerm('products.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -216,7 +226,7 @@ products.patch('/:id/status', adminRequired, async (c) => {
     return c.json({ success: true, data: { id, status: st }, message: st === 'active' ? 'محصول فعال شد و در سایت نمایش داده می‌شود' : 'محصول غیرفعال شد (حذف نشده — هر زمان بخواهید می‌توانید دوباره فعالش کنید)', code: 200 });
 });
 // Admin: bulk activate / deactivate selected products (never deletes anything).
-products.post('/admin/bulk-status', adminRequired, async (c) => {
+products.post('/admin/bulk-status', requirePerm('products.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const parsed = z.object({
@@ -243,7 +253,7 @@ products.post('/admin/bulk-status', adminRequired, async (c) => {
 // a similar product). Columns are taken from the row itself, so columns added by
 // later migrations are copied too. slug gets a unique «-copy» suffix, SKU is
 // cleared (it must be unique), views reset. Nothing else is touched.
-products.post('/:id/duplicate', adminRequired, async (c) => {
+products.post('/:id/duplicate', requirePerm('products.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const src = db.prepare(`SELECT * FROM products WHERE id = ?`).get(id);
@@ -275,7 +285,7 @@ products.post('/:id/duplicate', adminRequired, async (c) => {
 });
 // Admin: fetch one product by id (always fresh from DB — used by the edit modal
 // so it never shows stale data from the previously rendered list row)
-products.get('/id/:id', adminRequired, (c) => {
+products.get('/id/:id', requirePerm('products.view'), (c) => {
     const id = parseInt(c.req.param('id') || '0');
     const product = db.prepare(`SELECT p.* FROM products p WHERE p.id = ?`).get(id);
     if (!product)
@@ -283,6 +293,18 @@ products.get('/id/:id', adminRequired, (c) => {
     c.header('Cache-Control', 'no-store');
     return c.json({ success: true, data: product, code: 200 });
 });
+// ---------- 2026-12-26 (بخش هشتم): مقایسه محصولات — مشخصات واقعی، سقف ۴ ----------
+products.get('/compare', (c) => {
+    const ids = String(c.req.query('ids') || '')
+        .split(',').map(x => parseInt(x, 10)).filter(x => Number.isFinite(x) && x > 0).slice(0, 4);
+    if (ids.length < 2) return c.json({ success: false, message: 'حداقل دو محصول برای مقایسه انتخاب کنید', code: 400 }, 400);
+    const rows = db.prepare(`
+        SELECT p.*, cat.name AS category_name FROM products p LEFT JOIN categories cat ON cat.id = p.category_id
+        WHERE p.id IN (${ids.map(() => '?').join(',')}) AND p.status = 'active'${catVisSql('p.category_id')}`).all(...ids);
+    const ordered = ids.map(id => rows.find(r => r.id === id)).filter(Boolean);
+    return c.json({ success: true, data: { items: ordered.map(compareCard), max: 4 }, code: 200 });
+});
+
 products.get('/:slug', (c) => {
     const slug = c.req.param('slug');
     const product = findActiveProductBySlug(slug, catVisSql('p.category_id'));
@@ -357,12 +379,12 @@ products.post('/:id/comments', async (c) => {
     db.prepare(`INSERT INTO comments (product_id, author_name, author_email, content, status) VALUES (?, ?, ?, ?, 'pending')`).run(id, name, email, content);
     return c.json({ success: true, message: 'دیدگاه شما ثبت شد و پس از تایید نمایش داده می‌شود', code: 200 });
 });
-products.post('/', adminRequired, async (c) => {
+products.post('/', requirePerm('products.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json();
     const parsed = productSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     // F2: never fail on a duplicate slug — auto-append -2, -3, ... to make it unique.
     // (A duplicate SKU is a real business conflict and still returns a clear error.)
@@ -391,13 +413,13 @@ products.post('/', adminRequired, async (c) => {
         return c.json({ success: false, message: msg, code: 400 }, 400);
     }
 });
-products.put('/:id', adminRequired, async (c) => {
+products.put('/:id', requirePerm('products.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json();
     const parsed = productSchema.partial().safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     // An empty SKU must be stored as NULL: MySQL's UNIQUE index allows many NULLs
     // but only ONE '' — so saving a second product without SKU used to fail.
@@ -456,7 +478,7 @@ products.put('/:id', adminRequired, async (c) => {
     return c.json({ success: true, message: 'محصول به‌روزرسانی شد', code: 200 });
 });
 // MP-ADMIN 2026-12-12: ویژگی‌های اختصاصی هر دسته‌بندی (attribute_schema JSON)
-products.get('/admin/attribute-schema/:categoryId', adminRequired, (c) => {
+products.get('/admin/attribute-schema/:categoryId', requirePerm('products.view'), (c) => {
     const cid = parseInt(c.req.param('categoryId'));
     const row = db.prepare(`SELECT attribute_schema FROM categories WHERE id = ?`).get(cid);
     if (!row) return c.json({ success: false, message: 'دسته‌بندی پیدا نشد', code: 404 }, 404);
@@ -465,7 +487,7 @@ products.get('/admin/attribute-schema/:categoryId', adminRequired, (c) => {
     return c.json({ success: true, data: schema, code: 200 });
 });
 // Admin: drag & drop reorder — receives ordered array of product ids
-products.post('/reorder', adminRequired, async (c) => {
+products.post('/reorder', requirePerm('products.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({ ids: z.array(z.number().int().positive()).min(1) });
@@ -479,7 +501,7 @@ products.post('/reorder', adminRequired, async (c) => {
     return c.json({ success: true, message: 'ترتیب محصولات ذخیره شد', code: 200 });
 });
 // Admin: bulk price adjustment by category (percent +/- ), includes nested subcategories
-products.post('/bulk-price', adminRequired, async (c) => {
+products.post('/bulk-price', requirePerm('pricing.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({
@@ -577,14 +599,14 @@ products.post('/bulk-price', adminRequired, async (c) => {
 function latestSnapshot() {
     return db.prepare(`SELECT id, user_name, summary, data, created_at FROM bulk_price_snapshots WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1`).get();
 }
-products.get('/bulk-price/last', adminRequired, (c) => {
+products.get('/bulk-price/last', requirePerm('pricing.write'), (c) => {
     const s = latestSnapshot();
     c.header('Cache-Control', 'no-store');
     if (!s) return c.json({ success: true, data: null, code: 200 });
     let n = 0; try { n = JSON.parse(s.data).length; } catch { }
     return c.json({ success: true, data: { id: s.id, user_name: s.user_name, summary: s.summary, created_at: s.created_at, count: n }, code: 200 });
 });
-products.post('/bulk-price/undo', adminRequired, async (c) => {
+products.post('/bulk-price/undo', requirePerm('pricing.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const s = latestSnapshot();
@@ -614,7 +636,7 @@ products.post('/bulk-price/undo', adminRequired, async (c) => {
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'bulk_price_undo', entity_type: 'product', entity_id: s.id, details: { restored, skipped, summary: s.summary } });
     return c.json({ success: true, data: { restored, skipped }, message: `قیمت ${restored} محصول به حالت قبل برگشت` + (skipped ? ` (${skipped} محصول که بعد از آن دستی ویرایش شده بود دست‌نخورده ماند)` : ''), code: 200 });
 });
-products.delete('/:id', adminRequired, (c) => {
+products.delete('/:id', requirePerm('products.delete'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const exists = db.prepare(`SELECT id FROM products WHERE id = ?`).get(id);

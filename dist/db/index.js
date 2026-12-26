@@ -615,6 +615,17 @@ try {
 }
 catch (e) { console.error('[db] v4 migration error:', e?.message || e); }
 
+// =====================================================================
+//  V5 migrations (2026-12-26): مأموریت جامع — RBAC/مرجوعی/ایمیل/تحلیل/
+//  علاقه‌مندی/B2B/2FA/کوپن/واریانت/باندل/تأمین‌کننده/گارانتی/انبار/
+//  ریدایرکت/مانیتورینگ — فقط افزودنی و قابل اجرای مجدد.
+// =====================================================================
+try {
+    const { runV5Migrations } = await import('./migrations-v5.js');
+    runV5Migrations(db, SELECTED_DB === 'mysql' ? 'mysql' : 'sqlite');
+}
+catch (e) { console.error('[db] v5 migration error:', e?.message || e); }
+
 // Graceful close (called on SIGINT/SIGTERM from server.ts)
 export function closeDatabase() {
     try {

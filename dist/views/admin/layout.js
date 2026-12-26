@@ -137,6 +137,16 @@ ${opts.extraHead || ''}
     ${link('/admin/categories', 'fa-folder-tree', 'دسته‌بندی‌ها')}
     ${link('/admin/brands', 'fa-tag', 'برندها')}
     ${link('/admin/orders', 'fa-cart-shopping', 'سفارش‌ها', 'orders_pending')}
+    ${link('/admin/returns', 'fa-rotate-left', 'مرجوعی‌ها')}
+    ${link('/admin/email', 'fa-envelope', 'ایمیل و SMTP')}
+    ${link('/admin/analytics', 'fa-chart-line', 'تحلیل رفتار')}
+    ${link('/admin/b2b', 'fa-briefcase', 'B2B و استعلام‌ها')}
+    ${link('/admin/security', 'fa-shield-halved', 'امنیت و نشست‌ها')}
+    ${link('/admin/suppliers', 'fa-industry', 'تأمین‌کنندگان')}
+    ${link('/admin/warranty', 'fa-award', 'گارانتی و سریال')}
+    ${link('/admin/warehouses', 'fa-warehouse', 'انبارها')}
+    ${link('/admin/redirects', 'fa-route', 'ریدایرکت 301')}
+    ${link('/admin/monitoring', 'fa-satellite-dish', 'مانیتورینگ')}
     ${link('/admin/shipping-methods', 'fa-truck-fast', 'روش‌های ارسال')}
     ${link('/admin/inventory', 'fa-warehouse', 'انبار و موجودی')}
     ${link('/admin/finance', 'fa-coins', 'مالی و حسابداری')}

@@ -6,11 +6,11 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 const __PROJ_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 import db from '../db/index.js';
-import { adminRequired } from '../middleware/auth.js';
-import { getAllSettings, setSetting, logActivity, friendlyDbError } from '../utils/helpers.js';
+import { adminRequired, requirePerm } from '../middleware/auth.js';
+import { getAllSettings, setSetting, logActivity, friendlyDbError , zodIssuesMessage } from '../utils/helpers.js';
 import { sendText, sendTemplate, accountInfo, smsEnabled, SMS_MASK, notifyContactMessage, getSmsEvents, updateSmsEvent, getSmsEvent, fireSmsEvent, EVENT_VARS, normalizeApiKey, apiKeyFormatCheck, storedKeyStatus, smsProvider, smsKeyStatus } from '../utils/sms.js';
 import { writeSecretSetting } from '../utils/secure-store.js';
-import { listBackups, createBackup, deleteBackup, backupFilePath } from '../utils/backup.js';
+// backup routes moved to dist/api/backup-admin.js (2026-12-25)
 import { generateVariantsFor } from '../utils/imggen.js';
 import { saveUploadedImageHybrid, readUploadedImageFromDb } from '../utils/torob.js';
 const misc = new Hono();
@@ -22,7 +22,7 @@ misc.post('/newsletter/subscribe', async (c) => {
     const schema = z.object({ email: z.string().trim().toLowerCase().pipe(z.string().max(190, 'ایمیل بیش از حد طولانی است').email('ایمیل معتبر نیست')) }); // Round 13: 190 = column size
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const email = parsed.data.email;
     try {
         // Re-subscribe if previously unsubscribed; insert if new.
@@ -43,7 +43,7 @@ misc.post('/newsletter/unsubscribe', async (c) => {
     const schema = z.object({ email: z.string().trim().toLowerCase().pipe(z.string().max(190, 'ایمیل بیش از حد طولانی است').email('ایمیل معتبر نیست')) }); // Round 13: 190 = column size
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const email = parsed.data.email;
     try {
         db.prepare(`UPDATE newsletter_subscribers SET status = 'unsubscribed' WHERE email = ?`).run(email);
@@ -67,7 +67,7 @@ misc.post('/messages', async (c) => {
     });
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     const r = db.prepare(`INSERT INTO messages (name, email, phone, subject, body) VALUES (?, ?, ?, ?, ?)`).run(d.name, d.email || null, d.phone || null, d.subject || null, d.body);
     logActivity({ action: 'create', entity_type: 'message', entity_id: r.lastInsertRowid, ip_address: c.req.header('x-forwarded-for') || 'local' });
@@ -80,7 +80,7 @@ misc.get('/admin/newsletter', adminRequired, (c) => {
     const items = db.prepare(`SELECT * FROM newsletter_subscribers ORDER BY created_at DESC`).all();
     return c.json({ success: true, data: items, code: 200 });
 });
-misc.delete('/admin/newsletter/:id', adminRequired, (c) => {
+misc.delete('/admin/newsletter/:id', requirePerm('newsletter.manage'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     db.prepare(`DELETE FROM newsletter_subscribers WHERE id = ?`).run(id);
@@ -97,7 +97,7 @@ misc.put('/admin/messages/:id/read', adminRequired, (c) => {
     db.prepare(`UPDATE messages SET status = 'read' WHERE id = ?`).run(id);
     return c.json({ success: true, message: 'علامت‌گذاری شد', code: 200 });
 });
-misc.delete('/admin/messages/:id', adminRequired, (c) => {
+misc.delete('/admin/messages/:id', requirePerm('messages.manage'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     db.prepare(`DELETE FROM messages WHERE id = ?`).run(id);
@@ -114,7 +114,7 @@ misc.get('/admin/settings', adminRequired, (c) => {
     }
     return c.json({ success: true, data: all, code: 200 });
 });
-misc.put('/admin/settings', adminRequired, async (c) => {
+misc.put('/admin/settings', requirePerm('settings.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     if (!body || typeof body !== 'object')
@@ -139,7 +139,7 @@ misc.put('/admin/settings', adminRequired, async (c) => {
     return c.json({ success: true, message: 'تنظیمات ذخیره شد' + keyWarning, code: 200 });
 });
 // === Admin: SMS service (Kavenegar) ===
-misc.post('/admin/sms/test', adminRequired, async (c) => {
+misc.post('/admin/sms/test', requirePerm('sms.manage'), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const phone = String(body.phone || '').replace(/[^0-9]/g, '');
     if (!/^09\d{9}$/.test(phone))
@@ -197,7 +197,7 @@ misc.get('/admin/sms/events', adminRequired, (c) => {
         code: 200
     });
 });
-misc.put('/admin/sms/events/:key', adminRequired, async (c) => {
+misc.put('/admin/sms/events/:key', requirePerm('sms.manage'), async (c) => {
     const key = c.req.param('key');
     const body = await c.req.json().catch(() => ({}));
     const updated = updateSmsEvent(key, body);
@@ -208,7 +208,7 @@ misc.put('/admin/sms/events/:key', adminRequired, async (c) => {
 });
 // Send a SAMPLE of one event (uses the real pattern + dummy variables) so the
 // owner can preview exactly what customers will receive before enabling it.
-misc.post('/admin/sms/events/:key/test', adminRequired, async (c) => {
+misc.post('/admin/sms/events/:key/test', requirePerm('sms.manage'), async (c) => {
     const key = c.req.param('key');
     const body = await c.req.json().catch(() => ({}));
     const phone = String(body.phone || '').replace(/[^0-9]/g, '');
@@ -232,7 +232,7 @@ misc.post('/admin/sms/events/:key/test', adminRequired, async (c) => {
     return c.json({ success: r.ok, message: r.ok ? 'پیامک نمونه ارسال شد' : ('ارسال ناموفق: ' + (r.message || 'خطای نامشخص')), code: r.ok ? 200 : 502 }, r.ok ? 200 : 502);
 });
 // Save the connection settings right from the SMS panel (same keys as /admin/settings).
-misc.put('/admin/sms/connection', adminRequired, async (c) => {
+misc.put('/admin/sms/connection', requirePerm('sms.manage'), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const allowed = ['sms_enabled', 'sms_sender', 'sms_admin_phone'];
     const user = c.get('user');
@@ -278,35 +278,9 @@ misc.put('/admin/sms/connection', adminRequired, async (c) => {
 });
 
 // === 2026-11-26: Backup (پشتیبان‌گیری) ===
-misc.get('/admin/backups', adminRequired, (c) => {
-    return c.json({ success: true, data: listBackups(), code: 200 });
-});
-misc.post('/admin/backups', adminRequired, (c) => {
-    try {
-        const result = createBackup();
-        const user = c.get('user');
-        logActivity({ user_id: user.id, user_name: user.full_name, action: 'create', entity_type: 'backup', entity_id: result.name, details: { size: result.size } });
-        return c.json({ success: true, data: result, message: 'پشتیبان با موفقیت ساخته شد', code: 200 });
-    } catch (e) {
-        return c.json({ success: false, message: 'ساخت پشتیبان ناموفق بود: ' + (e.message || ''), code: 500 }, 500);
-    }
-});
-misc.get('/admin/backups/:name/download', adminRequired, (c) => {
-    const p = backupFilePath(c.req.param('name'));
-    if (!p) return c.json({ success: false, message: 'فایل پشتیبان پیدا نشد', code: 404 }, 404);
-    const buf = fs.readFileSync(p);
-    c.header('Content-Type', 'application/zip');
-    c.header('Content-Disposition', `attachment; filename="${path.basename(p)}"`);
-    c.header('Content-Length', String(buf.length));
-    return c.body(buf, 200);
-});
-misc.delete('/admin/backups/:name', adminRequired, (c) => {
-    const ok = deleteBackup(c.req.param('name'));
-    if (!ok) return c.json({ success: false, message: 'حذف ناموفق بود یا فایل پیدا نشد', code: 404 }, 404);
-    const user = c.get('user');
-    logActivity({ user_id: user.id, user_name: user.full_name, action: 'delete', entity_type: 'backup', entity_id: c.req.param('name') });
-    return c.json({ success: true, message: 'پشتیبان حذف شد', code: 200 });
-});
+// 2026-12-25: تمام مسیرهای بکاپ به dist/api/backup-admin.js منتقل شدند
+// (فهرست، ساخت، دانلود، حذف + آپلود، بررسی، بازیابی، زمان‌بندی). این فایل
+// دیگر مسئولیتی در بکاپ ندارد.
 
 // === Admin: Users CRUD ===
 misc.get('/admin/users', adminRequired, (c) => {
@@ -314,7 +288,7 @@ misc.get('/admin/users', adminRequired, (c) => {
     const items = db.prepare(`SELECT id, email, full_name, phone, role, company, status, created_at FROM users ${role ? 'WHERE role = ?' : ''} ORDER BY created_at DESC`).all(...(role ? [role] : []));
     return c.json({ success: true, data: items, code: 200 });
 });
-misc.put('/admin/users/:id/status', adminRequired, async (c) => {
+misc.put('/admin/users/:id/status', requirePerm('users.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -340,7 +314,7 @@ misc.put('/admin/users/:id/status', adminRequired, async (c) => {
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'update_status', entity_type: 'user', entity_id: id, details: { new_status: parsed.data.status } });
     return c.json({ success: true, message: parsed.data.status === 'blocked' ? 'کاربر مسدود شد (دیگر نمی‌تواند وارد شود)' : 'کاربر فعال شد', code: 200 });
 });
-misc.delete('/admin/users/:id', adminRequired, (c) => {
+misc.delete('/admin/users/:id', requirePerm('users.delete'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     if (id === user.id)
@@ -456,7 +430,7 @@ misc.post('/admin/categories', adminRequired, async (c) => {
     const body = await c.req.json();
     const parsed = categorySchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     if (d.parent_id) {
         const p = db.prepare(`SELECT id FROM categories WHERE id = ?`).get(d.parent_id);
@@ -478,7 +452,7 @@ misc.put('/admin/categories/:id', adminRequired, async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = categorySchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const exists = db.prepare(`SELECT id FROM categories WHERE id = ?`).get(id);
     if (!exists)
         return c.json({ success: false, message: 'دسته یافت نشد', code: 404 }, 404);
@@ -647,7 +621,7 @@ misc.post('/admin/brands', adminRequired, async (c) => {
     const schema = z.object({ name: z.string().min(2), slug: z.string().min(2), logo: z.string().optional().nullable() });
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     try {
         const r = db.prepare(`INSERT INTO brands (name, slug, logo) VALUES (?, ?, ?)`).run(parsed.data.name, parsed.data.slug, parsed.data.logo || null);
         logActivity({ user_id: user.id, user_name: user.full_name, action: 'create', entity_type: 'brand', entity_id: r.lastInsertRowid });
@@ -664,7 +638,7 @@ misc.put('/admin/brands/:id', adminRequired, async (c) => {
     const schema = z.object({ name: z.string().min(2), slug: z.string().min(2), logo: z.string().optional().nullable() });
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const exists = db.prepare(`SELECT id FROM brands WHERE id = ?`).get(id);
     if (!exists)
         return c.json({ success: false, message: 'برند یافت نشد', code: 404 }, 404);
@@ -753,7 +727,7 @@ misc.get('/admin/dashboard', adminRequired, (c) => {
     return c.json(payload, 200);
 });
 // === Admin: Activity Logs ===
-misc.get('/admin/activity-logs', adminRequired, (c) => {
+misc.get('/admin/activity-logs', requirePerm('logs.view'), (c) => {
     let page = parseInt(c.req.query('page') || '1', 10);
     let limit = parseInt(c.req.query('limit') || '50', 10);
     if (!Number.isFinite(page) || page < 1) page = 1;

@@ -19,7 +19,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import db from '../db/index.js';
-import { adminRoleRequired } from '../middleware/auth.js';
+import { requirePerm } from '../middleware/auth.js';
 import { logActivity } from '../utils/helpers.js';
 
 const shippingApi = new Hono();
@@ -32,12 +32,12 @@ const methodSchema = z.object({
     sort_order: z.coerce.number().int().min(0).max(100000).default(0)
 });
 
-shippingApi.get('/shipping-methods', adminRoleRequired(), (c) => {
+shippingApi.get('/shipping-methods', requirePerm('shipping.manage'), (c) => {
     const items = db.prepare(`SELECT * FROM shipping_methods ORDER BY sort_order ASC, id ASC`).all();
     return c.json({ success: true, data: { items }, code: 200 });
 });
 
-shippingApi.post('/shipping-methods', adminRoleRequired(), async (c) => {
+shippingApi.post('/shipping-methods', requirePerm('shipping.manage'), async (c) => {
     const raw = await c.req.json().catch(() => ({}));
     const parsed = methodSchema.safeParse(raw);
     if (!parsed.success) {
@@ -52,7 +52,7 @@ shippingApi.post('/shipping-methods', adminRoleRequired(), async (c) => {
     return c.json({ success: true, data: row, message: 'روش ارسال ایجاد شد', code: 200 });
 });
 
-shippingApi.put('/shipping-methods/:id', adminRoleRequired(), async (c) => {
+shippingApi.put('/shipping-methods/:id', requirePerm('shipping.manage'), async (c) => {
     const id = parseInt(c.req.param('id') || '0');
     const existing = db.prepare(`SELECT * FROM shipping_methods WHERE id = ?`).get(id);
     if (!existing) return c.json({ success: false, message: 'روش ارسال یافت نشد', code: 404 }, 404);
@@ -70,7 +70,7 @@ shippingApi.put('/shipping-methods/:id', adminRoleRequired(), async (c) => {
     return c.json({ success: true, data: row, message: 'روش ارسال به‌روزرسانی شد', code: 200 });
 });
 
-shippingApi.delete('/shipping-methods/:id', adminRoleRequired(), (c) => {
+shippingApi.delete('/shipping-methods/:id', requirePerm('shipping.manage'), (c) => {
     const id = parseInt(c.req.param('id') || '0');
     const existing = db.prepare(`SELECT * FROM shipping_methods WHERE id = ?`).get(id);
     if (!existing) return c.json({ success: false, message: 'روش ارسال یافت نشد', code: 404 }, 404);

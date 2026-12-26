@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import db from '../db/index.js';
-import { authOptional, adminRequired } from '../middleware/auth.js';
-import { logActivity, friendlyDbError } from '../utils/helpers.js';
+import { authOptional, adminRequired, requirePerm } from '../middleware/auth.js';
+import { logActivity, friendlyDbError , zodIssuesMessage } from '../utils/helpers.js';
 import { searchClause } from '../utils/search.js';
 import { isValidRasterImageUrl } from '../utils/torob.js';
 const blog = new Hono();
@@ -62,7 +62,7 @@ blog.post('/posts/:id/comments', authOptional, async (c) => {
     });
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const post = db.prepare(`SELECT id FROM posts WHERE id = ?`).get(postId);
     if (!post)
         return c.json({ success: false, message: 'مقاله یافت نشد', code: 404 }, 404);
@@ -81,12 +81,12 @@ const postSchema = z.object({
     tags: z.string().optional(),
     status: z.enum(['draft', 'published']).optional()
 });
-blog.post('/admin/posts', adminRequired, async (c) => {
+blog.post('/admin/posts', requirePerm('posts.write'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json();
     const parsed = postSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     try {
         const r = db.prepare(`INSERT INTO posts (title, slug, excerpt, content, cover_image, author_id, category, tags, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(d.title, d.slug, d.excerpt || null, d.content, d.cover_image || null, user.id, d.category || null, d.tags || null, d.status || 'published');
@@ -97,13 +97,13 @@ blog.post('/admin/posts', adminRequired, async (c) => {
         return c.json({ success: false, message: friendlyDbError(e, 'خطا در ذخیرهٔ مقاله'), code: 400 }, 400);
     }
 });
-blog.put('/admin/posts/:id', adminRequired, async (c) => {
+blog.put('/admin/posts/:id', requirePerm('posts.write'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json();
     const parsed = postSchema.partial().safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const fields = [];
     const vals = [];
     Object.entries(parsed.data).forEach(([k, v]) => { if (v !== undefined) {
@@ -124,19 +124,19 @@ blog.put('/admin/posts/:id', adminRequired, async (c) => {
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'update', entity_type: 'post', entity_id: id });
     return c.json({ success: true, message: 'مقاله به‌روزرسانی شد', code: 200 });
 });
-blog.delete('/admin/posts/:id', adminRequired, (c) => {
+blog.delete('/admin/posts/:id', requirePerm('posts.write'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     db.prepare(`DELETE FROM posts WHERE id = ?`).run(id);
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'delete', entity_type: 'post', entity_id: id });
     return c.json({ success: true, message: 'مقاله حذف شد', code: 200 });
 });
-blog.get('/admin/posts', adminRequired, (c) => {
+blog.get('/admin/posts', requirePerm('posts.write'), (c) => {
     const items = db.prepare(`SELECT * FROM posts ORDER BY created_at DESC`).all();
     return c.json({ success: true, data: items, code: 200 });
 });
 // === Admin Comments ===
-blog.get('/admin/comments', adminRequired, (c) => {
+blog.get('/admin/comments', requirePerm('comments.moderate'), (c) => {
     const status = c.req.query('status') || '';
     let where = '';
     const params = [];
@@ -147,7 +147,7 @@ blog.get('/admin/comments', adminRequired, (c) => {
     const items = db.prepare(`SELECT c.*, p.title AS post_title, p.slug AS post_slug FROM comments c LEFT JOIN posts p ON c.post_id = p.id ${where} ORDER BY c.created_at DESC`).all(...params);
     return c.json({ success: true, data: items, code: 200 });
 });
-blog.put('/admin/comments/:id/status', adminRequired, async (c) => {
+blog.put('/admin/comments/:id/status', requirePerm('comments.moderate'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -159,7 +159,7 @@ blog.put('/admin/comments/:id/status', adminRequired, async (c) => {
     logActivity({ user_id: user.id, user_name: user.full_name, action: parsed.data.status === 'approved' ? 'approve' : (parsed.data.status === 'rejected' ? 'reject' : 'update'), entity_type: 'comment', entity_id: id });
     return c.json({ success: true, message: 'وضعیت به‌روزرسانی شد', code: 200 });
 });
-blog.delete('/admin/comments/:id', adminRequired, (c) => {
+blog.delete('/admin/comments/:id', requirePerm('comments.moderate'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     db.prepare(`DELETE FROM comments WHERE id = ?`).run(id);

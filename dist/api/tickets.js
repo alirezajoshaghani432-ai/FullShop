@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import db from '../db/index.js';
-import { authOptional, authRequired, adminRequired } from '../middleware/auth.js';
-import { generateTicketNumber, logActivity } from '../utils/helpers.js';
+import { authOptional, authRequired, adminRequired, requirePerm } from '../middleware/auth.js';
+import { generateTicketNumber, logActivity , zodIssuesMessage } from '../utils/helpers.js';
 import { notifyTicketCreated, notifyTicketReply } from '../utils/sms.js';
 const tickets = new Hono();
 // Round 12 (2026-11-03): max lengths = DB column sizes (longer input used to crash
@@ -21,7 +21,7 @@ tickets.post('/', authOptional, async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = ticketSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     if (!user && !d.guest_name)
         return c.json({ success: false, message: 'نام و ایمیل برای کاربر مهمان لازم است', code: 400 }, 400);
@@ -71,7 +71,7 @@ tickets.post('/:id/replies', authRequired, async (c) => {
     const schema = z.object({ message: z.string().trim().min(2, 'پیام معتبر نیست').max(5000, 'پیام بیش از حد طولانی است (حداکثر ۵۰۰۰ کاراکتر)') });
     const parsed = schema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const isAdmin = user.role === 'admin' ? 1 : 0;
     db.prepare(`INSERT INTO ticket_replies (ticket_id, user_id, is_admin, author_name, message) VALUES (?, ?, ?, ?, ?)`).run(id, user.id, isAdmin, user.full_name, parsed.data.message);
     // Update status
@@ -90,7 +90,7 @@ tickets.post('/:id/replies', authRequired, async (c) => {
     return c.json({ success: true, message: 'پاسخ ثبت شد', code: 200 });
 });
 // Update status (admin)
-tickets.put('/:id/status', adminRequired, async (c) => {
+tickets.put('/:id/status', requirePerm('tickets.manage'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -102,7 +102,7 @@ tickets.put('/:id/status', adminRequired, async (c) => {
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'update_status', entity_type: 'ticket', entity_id: id, details: { new_status: parsed.data.status } });
     return c.json({ success: true, message: 'وضعیت به‌روزرسانی شد', code: 200 });
 });
-tickets.delete('/:id', adminRequired, (c) => {
+tickets.delete('/:id', requirePerm('tickets.manage'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     db.prepare(`DELETE FROM tickets WHERE id = ?`).run(id);

@@ -1,5 +1,14 @@
 import { verifyToken } from '../utils/jwt.js';
 import db from '../db/index.js';
+// 2026-12-26 (بخش دهم): کنترل لغو نشست مدیران (jti)
+import { isSessionRevoked, touchSession } from '../utils/sessions.js';
+function adminSessionCheck(user) {
+    if (user && user.jti) {
+        if (isSessionRevoked(user.jti)) return false;
+        touchSession(user.jti);
+    }
+    return true;
+}
 // Methods that never change state — safe to authenticate from the SSR cookie.
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 function extractToken(c) {
@@ -44,7 +53,11 @@ export async function adminRequired(c, next) {
     if (user.role !== 'admin') {
         return c.json({ success: false, message: 'دسترسی فقط برای مدیر', code: 403 }, 403);
     }
+    if (!adminSessionCheck(user)) {
+        return c.json({ success: false, message: 'نشست شما باطل شده است — دوباره وارد شوید', code: 401 }, 401);
+    }
     c.set('user', user);
+    c.set('session_jti', user.jti || '');
     await next();
 }
 
@@ -155,8 +168,12 @@ export function adminRoleRequired(...roles) {
         if (roles.length && !roles.includes(role) && role !== 'superadmin') {
             return c.json({ success: false, message: 'این بخش خارج از سطح دسترسی نقش شماست', code: 403 }, 403);
         }
+        if (!adminSessionCheck(user)) {
+            return c.json({ success: false, message: 'نشست شما باطل شده است — دوباره وارد شوید', code: 401 }, 401);
+        }
         c.set('user', user);
         c.set('admin_role', role);
+        c.set('session_jti', user.jti || '');
         await next();
     };
 }
@@ -178,6 +195,10 @@ export function adminPageRequired(...roles) {
             res.headers.append('Set-Cookie', 'token=; Path=/admin; Max-Age=0; SameSite=Lax');
             return res;
         }
+        if (!adminSessionCheck(user)) {
+            const res = c.redirect('/admin/login?session=revoked');
+            return res;
+        }
         const role = adminRoleOf(user);
         const path = new URL(c.req.url).pathname;
         const allowed = roles.length
@@ -188,6 +209,118 @@ export function adminPageRequired(...roles) {
         }
         c.set('user', user);
         c.set('admin_role', role);
+        await next();
+    };
+}
+
+// =====================================================================
+//  2026-12-26 (مأموریت جامع — بخش سوم): مجوزهای تفکیکی عملیات
+//  گیت سکشن (/admin/<section>) فقط «باز شدن صفحه/دسترسی به سرویس» را کنترل
+//  می‌کرد؛ عملیات حساس (حذف کاربر، تغییر تنظیمات، بازیابی بکاپ، حذف سفارش و…)
+//  برای هر ادمینی که به سکشن راه داشت باز بود. از این پس هر عملیات حساس یک
+//  کلید مجوز دارد که در Backend (نه فقط UI) بررسی می‌شود.
+//  - نقش «مدیر کل» و هر نقشی با سکشن '*' همه مجوزها را دارد.
+//  - مجوز پیش‌فرض هر نقش از مجوزهای نقش‌های سیستمی (ROLE_PERMS_FALLBACK)
+//    یا ستون اختیاری `permissions` جدول admin_roles خوانده می‌شود.
+//  - هر تلاش ردشده در activity_logs ثبت می‌شود (perm_denied).
+// =====================================================================
+export const PERMISSIONS = [
+    // سفارش‌ها
+    'orders.view', 'orders.status', 'orders.payment', 'orders.delete', 'orders.shipping_fix',
+    // محصولات / قیمت
+    'products.view', 'products.write', 'products.delete', 'products.import_export', 'pricing.write',
+    // دسته‌بندی و برند
+    'categories.write', 'brands.write',
+    // محتوا
+    'content.write', 'posts.write', 'comments.moderate', 'banners.write',
+    // کاربران و کارکنان
+    'users.view', 'users.write', 'users.delete', 'staff.roles',
+    // تنظیمات
+    'settings.write', 'settings.payment', 'sms.manage',
+    // پشتیبانی
+    'tickets.manage', 'messages.manage', 'newsletter.manage',
+    // گزارش‌ها
+    'reports.view', 'export.csv',
+    // بکاپ
+    'backup.view', 'backup.create', 'backup.download', 'backup.delete', 'backup.restore',
+    // عملیاتی
+    'inventory.write', 'finance.write', 'crm.write', 'tasks.write', 'logs.view', 'media.upload',
+    // مأموریت 2026-12-26
+    'returns.manage', 'b2b.manage', 'redirects.manage', 'monitoring.view', 'suppliers.manage', 'warranty.manage', 'shipping.manage'
+];
+
+/** مجوزهای پیش‌فرض نقش‌های سیستمی — هم‌راستا با سکشن‌های هر نقش. */
+export const ROLE_PERMS_FALLBACK = {
+    superadmin: ['*'],
+    sales_manager: ['orders.view', 'orders.status', 'orders.payment', 'orders.delete', 'orders.shipping_fix',
+        'products.view', 'users.view', 'users.write', 'crm.write', 'reports.view', 'export.csv',
+        'sms.manage', 'tasks.write', 'logs.view', 'finance.write', 'returns.manage', 'b2b.manage',
+        'tickets.manage', 'messages.manage', 'newsletter.manage', 'media.upload', 'inventory.write', 'shipping.manage'],
+    orders_operator: ['orders.view', 'orders.status', 'orders.payment', 'orders.delete', 'orders.shipping_fix',
+        'products.view', 'reports.view', 'tasks.write', 'logs.view', 'crm.write', 'returns.manage', 'media.upload'],
+    warehouse: ['inventory.write', 'products.view', 'products.write', 'tasks.write', 'logs.view', 'media.upload',
+        'suppliers.manage', 'warranty.manage', 'shipping.manage'],
+    products: ['products.view', 'products.write', 'products.delete', 'products.import_export', 'pricing.write',
+        'categories.write', 'brands.write', 'banners.write', 'content.write', 'inventory.write',
+        'media.upload', 'logs.view', 'suppliers.manage', 'warranty.manage'],
+    finance: ['finance.write', 'orders.view', 'orders.status', 'reports.view', 'export.csv', 'logs.view',
+        'crm.write', 'media.upload'],
+    support: ['tickets.manage', 'messages.manage', 'newsletter.manage', 'sms.manage', 'comments.moderate',
+        'posts.write', 'content.write', 'tasks.write', 'logs.view', 'media.upload', 'returns.manage'],
+    seo_content: ['posts.write', 'comments.moderate', 'content.write', 'banners.write', 'media.upload',
+        'reports.view', 'tasks.write', 'logs.view']
+};
+
+const PERM_ROLE_KEY_MAP = { products_old: 'products', orders: 'orders_operator' };
+
+/** کلیدهای مجوز یک نقش — از ستون permissions جدول admin_roles، وگرنه fallback. */
+export function permsOfRole(role) {
+    try {
+        const r = PERM_ROLE_KEY_MAP[role] || role;
+        const row = db.prepare(`SELECT permissions FROM admin_roles WHERE role_key = ?`).get(r);
+        if (row && row.permissions && String(row.permissions).trim()) {
+            const list = String(row.permissions).split(',').map(s => s.trim()).filter(Boolean);
+            if (list.length) return list;
+        }
+    } catch { /* fallback below */ }
+    return ROLE_PERMS_FALLBACK[PERM_ROLE_KEY_MAP[role] || role] || [];
+}
+
+/** آیا این ادمین مجوز مشخصی دارد؟ superadmin و هر نقش با '*' همه‌چیز. */
+export function adminHasPerm(user, perm) {
+    if (!user || user.role !== 'admin') return false;
+    const role = adminRoleOf(user);
+    const perms = permsOfRole(role);
+    if (perms.includes('*')) return true;
+    // wildcard پشتیبانی می‌شود: 'orders.*' همهٔ مجوزهای فضای سفارش‌ها
+    return perms.some(p => p === perm || (p.endsWith('.*') && perm.startsWith(p.slice(0, -1))));
+}
+
+/** گارد API: ادمین + مجوز مشخص (ها) — enforcement در Backend. */
+export function requirePerm(...perms) {
+    return async (c, next) => {
+        const token = extractToken(c);
+        const user = token ? verifyToken(token) : null;
+        if (!user) {
+            return c.json({ success: false, message: 'احراز هویت لازم است', code: 401 }, 401);
+        }
+        if (user.role !== 'admin') {
+            return c.json({ success: false, message: 'دسترسی فقط برای مدیر', code: 403 }, 403);
+        }
+        if (!adminSessionCheck(user)) {
+            return c.json({ success: false, message: 'نشست شما باطل شده است — دوباره وارد شوید', code: 401 }, 401);
+        }
+        const ok = perms.some(p => adminHasPerm(user, p));
+        if (!ok) {
+            try {
+                const { logActivity } = await import('../utils/helpers.js');
+                logActivity({ user_id: user.id, user_name: user.full_name || user.email, action: 'perm_denied', entity_type: 'api', entity_id: 0, details: { path: c.req.path, need: perms.join('|'), role: adminRoleOf(user) }, ip_address: c.req.header('x-forwarded-for') || 'local' });
+            } catch { /* logging must never break the guard */ }
+            return c.json({ success: false, message: 'این عملیات خارج از مجوز نقش شماست', code: 403 }, 403);
+        }
+        c.set('user', user);
+        c.set('admin_role', adminRoleOf(user));
+        c.set('admin_perms', permsOfRole(adminRoleOf(user)));
         await next();
     };
 }

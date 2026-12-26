@@ -187,7 +187,11 @@ export function runV4Migrations(db, DIALECT) {
         ['idx_expenses_date', 'expenses(spent_at)'],
         ['idx_refunds_order', 'refunds(order_id)'],
         ['idx_torob_logs_created', 'torob_logs(created_at)'],
-        ['idx_orders_token', 'orders(client_token)']
+        ['idx_orders_token', 'orders(client_token)'],
+        // 2026-12-25 (پروژه ارتقای فنی): دو ایندکس پرکاربرد که جا مانده بودند —
+        // بررسی کد تخفیف در هر تسویه و یادداشت‌های CRM
+        ['idx_discount_codes_code', 'discount_codes(code)'],
+        ['idx_customer_notes_user', 'customer_notes(user_id)']
     ];
     for (const [name, cols] of idx) {
         tryExec(`idx ${name}`, isMysql

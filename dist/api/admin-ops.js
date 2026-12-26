@@ -7,8 +7,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import db from '../db/index.js';
-import { adminRoleRequired } from '../middleware/auth.js';
-import { getSetting, logActivity, friendlyDbError } from '../utils/helpers.js';
+import { adminRoleRequired, requirePerm } from '../middleware/auth.js';
+import { getSetting, logActivity, friendlyDbError , zodIssuesMessage } from '../utils/helpers.js';
 import { notifyOrderStatus, notifyOrderPayment } from '../utils/sms.js';
 import { searchClause } from '../utils/search.js';
 import { enqueueJob, jobStats } from '../utils/jobs.js';
@@ -86,6 +86,8 @@ export function changeOrderStatusTx(orderId, newStatus, note, userName) {
     tx();
     if (newStatus === 'cancelled') pushNotification('order_update', `سفارش ${o.order_number} لغو شد`, (note || 'بدون دلیل') + ' — توسط ' + (userName || '—'), 'order', orderId);
     notifyOrderStatus(orderId, newStatus);
+    // 2026-12-26: اعلان ایمیلی تغییر وضعیت (صف‌بندی‌شده، مستقل از پیامک — هرگز throw نمی‌کند)
+    import('../utils/email.js').then(m => m.notifyOrderStatusEmail({ ...o, status: newStatus }, newStatus, note)).catch(() => { });
     return { changed: true, order: { ...o, status: newStatus } };
 }
 
@@ -173,7 +175,7 @@ ops.get('/orders2/:id', adminRoleRequired(), (c) => {
 });
 
 // Single order status change with note (used by the order detail modal)
-ops.put('/orders2/:id/status-v2', adminRoleRequired(), async (c) => {
+ops.put('/orders2/:id/status-v2', requirePerm('orders.status'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -182,7 +184,7 @@ ops.put('/orders2/:id/status-v2', adminRoleRequired(), async (c) => {
         note: z.string().trim().max(500).optional().or(z.literal(''))
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const o = db.prepare(`SELECT id, status FROM orders WHERE id = ?`).get(id);
     if (!o) return bad(c, 'سفارش یافت نشد', 404);
     const r = changeOrderStatusTx(id, parsed.data.status, parsed.data.note || '', user.full_name || user.email);
@@ -210,7 +212,7 @@ async function processBulkStatus(payload, userName) {
     return { done, failed, errors: errors.slice(0, 20) };
 }
 export { processBulkStatus };
-ops.post('/orders2/bulk-status', adminRoleRequired(), async (c) => {
+ops.post('/orders2/bulk-status', requirePerm('orders.status'), async (c) => {
     const user = c.get('user');
     const role = c.get('admin_role');
     const body = await c.req.json().catch(() => ({}));
@@ -237,13 +239,13 @@ ops.post('/orders2/:id/notes', adminRoleRequired(), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({ note: z.string().trim().min(1, 'متن یادداشت خالی است').max(1000) });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     if (!db.prepare(`SELECT id FROM orders WHERE id = ?`).get(id)) return bad(c, 'سفارش یافت نشد', 404);
     db.prepare(`INSERT INTO order_notes (order_id, note, user_name) VALUES (?, ?, ?)`).run(id, parsed.data.note, user.full_name || user.email);
     return c.json({ success: true, message: 'یادداشت ثبت شد', code: 200 });
 });
 
-ops.put('/orders2/:id/tracking', adminRoleRequired(), async (c) => {
+ops.put('/orders2/:id/tracking', requirePerm('orders.status'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -252,7 +254,7 @@ ops.put('/orders2/:id/tracking', adminRoleRequired(), async (c) => {
         mark_shipped: z.boolean().optional()
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const o = db.prepare(`SELECT id, status FROM orders WHERE id = ?`).get(id);
     if (!o) return bad(c, 'سفارش یافت نشد', 404);
     db.prepare(`UPDATE orders SET tracking_code = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(parsed.data.tracking_code || null, id);
@@ -263,38 +265,38 @@ ops.put('/orders2/:id/tracking', adminRoleRequired(), async (c) => {
     return c.json({ success: true, message: 'کد رهگیری ذخیره شد', code: 200 });
 });
 
-// ---------------------------------------------------------------------
-// ویرایش دستی هزینهٔ ارسال یک سفارش توسط مدیر (2026-12-24)
-// فقط shipping_cost به‌روز می‌شود و total از روی همان فرمول سفارش
-// (sub - discount + shipping + tax) دوباره محاسبه می‌گردد؛ قیمت اقلام،
-// تخفیف و مالیات هرگز تغییر نمی‌کنند.
-// ---------------------------------------------------------------------
-ops.put('/orders2/:id/shipping', adminRoleRequired(), async (c) => {
+// FIX 2026-12-26: اصلاح دستی هزینهٔ ارسال سفارش توسط مدیر — مجموع نهایی از
+// فرمول (sub − discount + shipping + tax) بازمحاسبه می‌شود؛ اقلام/تخفیف/مالیات
+// دست‌نخورده می‌مانند. (قابلیت ۲۰۲۶-۱۲-۲۴ که در زیپ بدون بک‌اند بود)
+ops.put('/orders2/:id/shipping', requirePerm('orders.shipping_fix'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({
-        shipping_cost: z.coerce.number().int('هزینه ارسال باید عدد صحیح باشد').min(0, 'هزینه ارسال نمی‌تواند منفی باشد').max(100000000000, 'هزینه ارسال بیش از حد مجاز است')
+        shipping_cost: z.coerce.number().int('هزینهٔ ارسال باید عدد صحیح باشد').min(0, 'هزینهٔ ارسال نمی‌تواند منفی باشد').max(100000000000, 'هزینه بیش از حد مجاز است'),
+        shipping_method_name: z.string().trim().max(190).optional().or(z.literal(''))
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const o = db.prepare(`SELECT id, subtotal, discount_amount, tax, shipping_cost FROM orders WHERE id = ?`).get(id);
     if (!o) return bad(c, 'سفارش یافت نشد', 404);
-    const newShipping = parsed.data.shipping_cost;
-    const newTotal = Math.max(0, (Number(o.subtotal) || 0) - (Number(o.discount_amount) || 0) + newShipping + (Number(o.tax) || 0));
-    db.prepare(`UPDATE orders SET shipping_cost = ?, total = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(newShipping, newTotal, id);
-    logActivity({ user_id: user.id, user_name: user.full_name, action: 'update_shipping', entity_type: 'order', entity_id: id, details: { from: Number(o.shipping_cost) || 0, to: newShipping, total: newTotal } });
-    const updated = db.prepare(`SELECT id, order_number, subtotal, discount_amount, tax, shipping_cost, total FROM orders WHERE id = ?`).get(id);
-    return c.json({ success: true, data: updated, message: 'هزینهٔ ارسال سفارش به‌روزرسانی شد', code: 200 });
+    const sub = Number(o.subtotal || 0);
+    const disc = Number(o.discount_amount || 0);
+    const tax = Number(o.tax || 0);
+    const total = Math.max(0, sub - disc + parsed.data.shipping_cost + tax);
+    db.prepare(`UPDATE orders SET shipping_cost = ?, shipping_method_name = COALESCE(NULLIF(?, ''), shipping_method_name), total = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+        .run(parsed.data.shipping_cost, parsed.data.shipping_method_name || '', total, id);
+    logActivity({ user_id: user.id, user_name: user.full_name, action: 'fix_shipping', entity_type: 'order', entity_id: id, details: { from: Number(o.shipping_cost || 0), to: parsed.data.shipping_cost, new_total: total } });
+    return c.json({ success: true, data: { shipping_cost: parsed.data.shipping_cost, total }, message: 'هزینهٔ ارسال اصلاح شد و مجموع نهایی بازمحاسبه شد', code: 200 });
 });
 
-ops.put('/orders2/:id/cancel', adminRoleRequired(), async (c) => {
+ops.put('/orders2/:id/cancel', requirePerm('orders.status'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({ reason: z.string().trim().max(500, 'دلیل لغو بیش از حد طولانی است').optional().or(z.literal('')) });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const o = db.prepare(`SELECT id, status FROM orders WHERE id = ?`).get(id);
     if (!o) return bad(c, 'سفارش یافت نشد', 404);
     if (o.status === 'cancelled') return bad(c, 'این سفارش قبلاً لغو شده است');
@@ -336,14 +338,14 @@ const refundSchema = z.object({
     reason: z.string().trim().max(500).optional().or(z.literal('')),
     status: z.enum(['requested', 'approved', 'rejected', 'paid']).optional()
 });
-ops.post('/orders2/:id/refunds', adminRoleRequired(), async (c) => {
+ops.post('/orders2/:id/refunds', requirePerm('orders.payment'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const o = db.prepare(`SELECT id, order_number, total, payment_status FROM orders WHERE id = ?`).get(id);
     if (!o) return bad(c, 'سفارش یافت نشد', 404);
     const body = await c.req.json().catch(() => ({}));
     const parsed = refundSchema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const d = parsed.data;
     if (d.amount > o.total) return bad(c, 'مبلغ استرداد نمی‌تواند از مبلغ سفارش بیشتر باشد');
     db.prepare(`INSERT INTO refunds (order_id, amount, reason, status, requested_by) VALUES (?, ?, ?, ?, ?)`)
@@ -365,14 +367,14 @@ ops.get('/refunds', adminRoleRequired(), (c) => {
     const total = db.prepare(`SELECT COUNT(*) AS t FROM refunds r ${where}`).get(...params).t;
     return c.json({ success: true, code: 200, data: { items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) } });
 });
-ops.put('/refunds/:id', adminRoleRequired(), async (c) => {
+ops.put('/refunds/:id', requirePerm('orders.payment'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const r = db.prepare(`SELECT * FROM refunds WHERE id = ?`).get(id);
     if (!r) return bad(c, 'درخواست مرجوعی یافت نشد', 404);
     const body = await c.req.json().catch(() => ({}));
     const parsed = refundSchema.partial().extend({ status: z.enum(['requested', 'approved', 'rejected', 'paid']) }).safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const d = parsed.data;
     db.prepare(`UPDATE refunds SET status = ?, amount = COALESCE(?, amount), reason = COALESCE(?, reason), note = COALESCE(?, note), handled_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
         .run(d.status, d.amount ?? null, d.reason ?? null, d.note ?? null, user.full_name || user.email, id);
@@ -445,7 +447,7 @@ ops.post('/inventory/adjust', adminRoleRequired('warehouse', 'products', 'supera
         note: z.string().trim().max(500).optional().or(z.literal(''))
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const d = parsed.data;
     const p = db.prepare(`SELECT stock FROM products WHERE id = ?`).get(d.product_id);
     if (!p) return bad(c, 'محصول یافت نشد', 404);
@@ -625,7 +627,7 @@ ops.post('/crm/customer/notes', adminRoleRequired('orders', 'superadmin'), async
         note: z.string().trim().min(1, 'متن یادداشت خالی است').max(1000)
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     db.prepare(`INSERT INTO customer_notes (user_id, phone, note, user_name) VALUES (?, ?, ?, ?)`)
         .run(parsed.data.user_id || null, faNormLocal(parsed.data.phone).replace(/\D/g, ''), parsed.data.note, user.full_name || user.email);
     return c.json({ success: true, message: 'یادداشت مشتری ثبت شد', code: 200 });
@@ -747,7 +749,7 @@ ops.post('/finance/expenses', adminRoleRequired('finance', 'superadmin'), async 
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const parsed = expenseSchema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const d = parsed.data;
     db.prepare(`INSERT INTO expenses (kind, title, amount, note, spent_at) VALUES (?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`)
         .run(d.kind, d.title, d.amount, d.note || null, d.spent_at || null);
@@ -758,7 +760,7 @@ ops.put('/finance/expenses/:id', adminRoleRequired('finance', 'superadmin'), asy
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
     const parsed = expenseSchema.partial().safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const d = parsed.data;
     db.prepare(`UPDATE expenses SET kind = COALESCE(?, kind), title = COALESCE(?, title), amount = COALESCE(?, amount), note = COALESCE(?, note), spent_at = COALESCE(?, spent_at) WHERE id = ?`)
         .run(d.kind || null, d.title || null, d.amount ?? null, d.note ?? null, d.spent_at || null, id);
@@ -920,7 +922,7 @@ ops.post('/tasks', adminRoleRequired(), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const parsed = taskSchema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const d = parsed.data;
     const r = db.prepare(`INSERT INTO tasks (title, description, assigned_to, assigned_by, priority, due_at) VALUES (?, ?, ?, ?, ?, ?)`)
         .run(d.title, d.description || null, d.assigned_to || null, user.full_name || user.email, d.priority || 'normal', d.due_at || null);
@@ -935,7 +937,7 @@ ops.put('/tasks/:id', adminRoleRequired(), async (c) => {
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
     const parsed = taskSchema.partial().extend({ status: z.enum(['open', 'done', 'cancelled']).optional() }).safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const d = parsed.data;
     const t = db.prepare(`SELECT id FROM tasks WHERE id = ?`).get(id);
     if (!t) return bad(c, 'وظیفه یافت نشد', 404);
@@ -1008,7 +1010,7 @@ ops.post('/staff/roles', adminRoleRequired('superadmin'), async (c) => {
         sections: z.string().trim().max(2000)
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     const exists = db.prepare(`SELECT role_key FROM admin_roles WHERE role_key = ?`).get(parsed.data.role_key);
     if (exists) return bad(c, 'این کلید نقش از قبل وجود دارد');
     db.prepare(`INSERT INTO admin_roles (role_key, title, sections, is_system) VALUES (?, ?, ?, 0)`)
@@ -1024,7 +1026,7 @@ ops.put('/staff/roles/:key', adminRoleRequired('superadmin'), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({ title: z.string().trim().min(2).max(190).optional(), sections: z.string().trim().max(2000).optional() });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return bad(c, parsed.error.issues[0].message);
+    if (!parsed.success) return bad(c, zodIssuesMessage(parsed.error));
     if (role.is_system) {
         // system roles: sections are fixed by design (protect least-privilege defaults)
         if (parsed.data.sections !== undefined) return bad(c, 'بخش‌های نقش‌های سیستمی قابل تغییر نیست — نقش اختصاصی بسازید');

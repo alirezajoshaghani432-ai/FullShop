@@ -20,12 +20,14 @@ import ordersApi from './api/orders.js';
 import ticketsApi from './api/tickets.js';
 import blogApi from './api/blog.js';
 import miscApi from './api/misc.js';
+// 2026-12-25: ماژول کامل مدیریت پشتیبان‌گیری و بازیابی (تهیه انتخابی، آپلود، بازیابی، زمان‌بندی)
+import backupAdminApi from './api/backup-admin.js';
 import contentApi from './api/content.js';
 import productIoApi from './api/product-io.js'; // 2026-11-03: products export / import
 import torobApi, { wcpeApi, recordTorobLog } from './api/torob.js'; // Torob Product API v3 + WooCommerce wcpe/v1 + diagnostics
 import { resolveSiteBaseUrl, requestOriginFromHono } from './utils/helpers.js';
 import { syncPersistentUploads, localImageFilePath, readUploadedImageFromDb } from './utils/torob.js';
-import { homeLandingPage, homePage, productsPage, productPage, categoriesPage, brandsPage, blogListPage, blogPostPage, cartPage, checkoutPage, orderSuccessPage, loginPage, registerPage, accountPage, aboutPage, contactPage, privacyPage, termsPage, notFoundPage } from './views/site/pages.js';
+import { homeLandingPage, homePage, productsPage, productPage, categoriesPage, brandsPage, blogListPage, blogPostPage, cartPage, checkoutPage, orderSuccessPage, loginPage, registerPage, accountPage, comparePage, aboutPage, contactPage, privacyPage, termsPage, notFoundPage } from './views/site/pages.js';
 import { adminLoginPage, dashboardPage, adminProductsPage, adminOrdersPage, adminTicketsPage, adminCommentsPage, adminPostsPage, adminCategoriesPage, adminBrandsPage, adminCustomersPage, adminMessagesPage, adminNewsletterPage, adminActivityLogsPage, adminReportsPage, adminSettingsPage, adminProfilePage, adminSiteContentPage, adminBannersPage, adminHomePagesPage, adminProductOrderPage, adminPricingPage, adminSmsPage, adminBackupPage, adminNotFoundPage } from './views/admin/pages.js';
 import { adminMenuBuilderPage } from './views/admin/menu-builder.js';
 // V4 2026-12-12: صفحات عملیاتی جدید (سفارش‌های پرتعداد، انبار، CRM، مالی، وظایف، نقش‌ها، ترب، چاپ)
@@ -36,13 +38,6 @@ import { catVisSql, visibleCats } from './utils/catvis.js';
 import adminExtrasApi from './api/admin-extras.js';
 // V4 2026-12-12: high-volume orders / warehouse / CRM / finance / tasks / staff / torob
 import adminOpsApi, { pushNotification } from './api/admin-ops.js';
-// SMS Campaigns (2026-12-20): پیامک گروهی و کمپین‌های پیامکی — روی همان دیتابیس و سرویس‌دهندهٔ پنل پیامک
-import smsCampaignsApi from './api/sms-campaigns.js';
-// روش‌های ارسال (2026-12-24): مدیریت روش‌های ارسال در پیشخوان
-import adminShippingApi from './api/admin-shipping.js';
-import { adminShippingMethodsPage } from './views/admin/shipping-methods.js';
-import { startCampaignWorker } from './utils/sms-campaigns.js';
-import { adminSmsCampaignsPage, adminSmsCampaignWizardPage, adminSmsCampaignReportPage, adminSmsContactsPage } from './views/admin/campaigns.js';
 import { registerJob, startJobWorker, tick as jobsTick } from './utils/jobs.js';
 import { changeOrderStatusTx, STATUS_FA } from './api/admin-ops.js';
 // Register the heavy-op handlers BEFORE the worker starts.
@@ -52,8 +47,32 @@ registerJob('bulk_order_status', async (payload) => {
     const { processBulkStatus } = await import('./api/admin-ops.js');
     return processBulkStatus(d, user);
 });
+// 2026-12-25: heavy backup create / restore never run in the HTTP thread
+registerJob('backup_create', async (payload) => {
+    const { runBackupJob } = await import('./utils/backup.js');
+    return runBackupJob(payload);
+});
+registerJob('backup_restore', async (payload) => {
+    const { runRestoreJob } = await import('./utils/backup.js');
+    return runRestoreJob(payload);
+});
+// 2026-12-26: ارسال ایمیل هرگز در نخ HTTP اجرا نمی‌شود (صف کار)
+registerJob('email_send', async (payload) => {
+    const { runEmailSendJob } = await import('./utils/email.js');
+    return runEmailSendJob(payload);
+});
 startJobWorker();
-startCampaignWorker(); // SMS Campaigns: worker ارسال مرحله‌ای کمپین‌ها (resume-safe)
+
+// 2026-12-25: بکاپ خودکار روزانه/هفتگی/ماهانه — هر دقیقه کنترل می‌شود که آیا
+// نوبت اجرا رسیده است (تنظیمات: backup_schedule / backup_schedule_hour)
+const backupSchedulerTimer = setInterval(() => {
+    import('./utils/backup.js').then(m => m.runAutoBackupIfDue()).catch(() => { });
+}, 60000);
+if (backupSchedulerTimer.unref) backupSchedulerTimer.unref();
+const backupBootTimer = setTimeout(() => {
+    import('./utils/backup.js').then(m => m.runAutoBackupIfDue()).catch(() => { });
+}, 15000);
+if (backupBootTimer.unref) backupBootTimer.unref();
 import { verifyToken } from './utils/jwt.js';
 import { adminCanAccess, adminPageRequired, ADMIN_ROLES } from './middleware/auth.js';
 import { adminSearchConsolePage, adminToolsPage, adminDiscountsPage, adminBannersV2Page, adminHomeSlidesPage } from './views/admin/mp-pages.js';
@@ -88,11 +107,15 @@ app.use('/api/*', cors({
     origin: corsOrigins.includes('*') ? '*' : corsOrigins,
     credentials: !corsOrigins.includes('*')
 }));
-// Body limit on POST/PUT
-app.use('/api/*', bodyLimit({
-    maxSize: maxBodyMb * 1024 * 1024,
-    onError: (c) => c.json({ success: false, message: `حجم درخواست از ${maxBodyMb}MB بیشتر است`, code: 413 }, 413)
-}));
+// Body limit on POST/PUT — the backup upload route is exempt and enforces its
+// own (much larger, admin-only) limit inside dist/api/backup-admin.js
+app.use('/api/*', (c, next) => {
+    if (c.req.path === '/api/admin/backups/upload') return next();
+    return bodyLimit({
+        maxSize: maxBodyMb * 1024 * 1024,
+        onError: (c2) => c2.json({ success: false, message: `حجم درخواست از ${maxBodyMb}MB بیشتر است`, code: 413 }, 413)
+    })(c, next);
+});
 // Rate limit on /api/auth/*
 app.use('/api/auth/*', (c, next) => authLimiter(c, next));
 // Round 9 (2026-11-03): anti-spam for PUBLIC write endpoints (POST only — admin
@@ -435,15 +458,33 @@ app.use('/api/admin/*', async (c, next) => {
         orders: 'orders', 'orders2': 'orders', 'orders2-duplicates': 'orders', refunds: 'orders',
         customers: 'customers', crm: 'customers', discounts: 'discounts', reports: 'reports',
         inventory: 'inventory', finance: 'finance', tasks: 'tasks', staff: 'users',
-        'sms-campaigns': 'sms', 'sms-contacts': 'sms',
         torob: 'torob', alerts: 'alerts', notifications: 'notifications',
         tickets: 'tickets', messages: 'messages', newsletter: 'newsletter', sms: 'sms',
         comments: 'comments', posts: 'posts', 'site-content': 'site-content', 'home-pages': 'home-pages',
-        users: 'users', tools: 'tools'
+        users: 'users', tools: 'tools',
+        // 2026-12-25 (ارتقای امنیتی): بکاپ و تنظیمات اکنون در سطح API هم نقش‌محور
+        // گیت می‌شوند — مطابق سیاست صفحات /admin/backup و /admin/settings که از
+        // قبل فقط برای نقش‌های مجاز باز بودند.
+        backups: 'backup', settings: 'settings',
+        // 2026-12-26 (مأموریت جامع): پوشش کامل سگمنت‌های باقی‌مانده —
+        // روش‌های ارسال، بلوک‌ها/صفحات محتوا، لاگ فعالیت، گوگل سرچ کنسول و
+        // ماژول‌های جدید (مرجوعی/B2B/تحلیل/تأمین/گارانتی/انبار/ریدایرکت/خطاها)
+        'shipping-methods': 'shipping-methods', 'reports2': 'reports', blocks: 'site-content', pages: 'site-content',
+        'activity-logs': 'activity-logs', gsc: 'search-console',
+        returns: 'returns', rfq: 'b2b', b2b: 'b2b', 'customer-groups': 'b2b',
+        analytics: 'reports', suppliers: 'suppliers', 'purchase-orders': 'suppliers',
+        serials: 'warranty', 'warranty-claims': 'warranty', warehouses: 'inventory',
+        redirects: 'redirects', errors: 'monitoring', email: 'settings',
+        variants: 'products', bundles: 'products', wishlist: 'customers'
     };
     if (segToSection[seg]) {
         const section = '/admin/' + segToSection[seg];
         if (!adminCanAccess(user, section)) {
+            // 2026-12-26: تلاش ردشده در Activity Log ثبت می‌شود (بخش سوم مأموریت)
+            try {
+                const { logActivity } = await import('./utils/helpers.js');
+                logActivity({ user_id: user.id, user_name: user.full_name || user.email, action: 'perm_denied', entity_type: 'api', entity_id: 0, details: { path: c.req.path, section }, ip_address: c.req.header('x-forwarded-for') || 'local' });
+            } catch { /* never break the gate */ }
             return c.json({ success: false, message: 'این بخش خارج از سطح دسترسی نقش شماست', code: 403 }, 403);
         }
     }
@@ -451,8 +492,53 @@ app.use('/api/admin/*', async (c, next) => {
 });
 app.route('/api', adminExtrasApi);
 app.route('/api/admin', adminOpsApi); // V4: orders2/inventory/crm/finance/tasks/notifications/staff/torob
-app.route('/api/admin', smsCampaignsApi); // SMS Campaigns (2026-12-20): پیامک گروهی — /api/admin/sms-campaigns/*
-app.route('/api/admin', adminShippingApi); // روش‌های ارسال (2026-12-24): /api/admin/shipping-methods
+app.route('/api', backupAdminApi); // 2026-12-25: /api/admin/backups* — باید قبل از miscApi باشد
+// 2026-12-26 FIX: ماژول «روش‌های ارسال» (۲۰۲۶-۱۲-۲۴) در زیپ نهایی بدون اتصال
+// سرور بود (روتر و صفحه هر دو موجود ولی mount نشده → صفحه و API هر دو 404).
+// اتصال API + روت صفحه + گارد نقش در همین‌جا انجام می‌شود.
+import adminShippingApi from './api/admin-shipping.js';
+import { adminShippingMethodsPage } from './views/admin/shipping-methods.js';
+app.route('/api/admin', adminShippingApi);
+// 2026-12-26 (مأموریت جامع — بخش چهارم): سیستم مرجوعی کالا
+import returnsApi from './api/returns.js';
+app.route('/api', returnsApi);
+// 2026-12-26 (بخش پنجم): موتور گزارش‌های فروش
+import reports2Api from './api/reports2.js';
+app.route('/api/admin', reports2Api);
+// 2026-12-26 (بخش ششم): مدیریت ایمیل/SMTP
+import emailAdminApi from './api/email-admin.js';
+app.route('/api/admin', emailAdminApi);
+import { adminEmailPage } from './views/admin/email-page.js';
+// 2026-12-26 (مأموریت جامع): ماژول «پیامک گروهی و کمپین‌ها» — روتر، صفحات و
+// Worker هر سه در زیپ نهایی قطع شده بودند (منو لینک داشت ولی صفحه و API 404 بود).
+import smsCampaignsApi from './api/sms-campaigns.js';
+import { adminSmsCampaignsPage, adminSmsCampaignWizardPage, adminSmsCampaignReportPage, adminSmsContactsPage } from './views/admin/campaigns.js';
+import { startCampaignWorker } from './utils/sms-campaigns.js';
+app.route('/api/admin', smsCampaignsApi); // → /api/admin/sms-campaigns/*
+startCampaignWorker(); // ادامهٔ خودکار کمپین‌های در حال ارسال (resume-safe، هر ۴ ثانیه)
+// 2026-12-26 (بخش هفتم): تحلیل رفتار
+import analyticsApi from './api/analytics.js';
+app.route('/api', analyticsApi);
+// 2026-12-26 (بخش هشتم): علاقه‌مندی + مقایسه
+import wishlistApi from './api/wishlist.js';
+app.route('/api', wishlistApi);
+// 2026-12-26 (بخش نهم): B2B / قیمت‌گذاری عمده
+import b2bApi from './api/b2b.js';
+app.route('/api', b2bApi);
+import { adminB2BPage } from './views/admin/b2b-page.js';
+// 2026-12-26 (بخش دهم): امنیت پنل (2FA/نشست/لاگ ورود)
+import securityApi from './api/security.js';
+app.route('/api', securityApi);
+import { adminSecurityPage } from './views/admin/security-page.js';
+// 2026-12-26 (بخش یازدهم): تأمین‌کننده/گارانتی/انبار/ریدایرکت/مانیتورینگ/بکاپ خارجی
+import missionExtraApi from './api/mission-extra.js';
+app.route('/api', missionExtraApi);
+// واریانت‌ها و باندل‌ها
+import catalogExtraApi from './api/catalog-extra.js';
+app.route('/api', catalogExtraApi);
+import { adminVariantsPage, adminBundlesPage, adminSuppliersPage, adminWarrantyPage, adminWarehousesPage, adminRedirectsPage, adminMonitoringPage } from './views/admin/extra-pages.js';
+import { adminAnalyticsPage } from './views/admin/analytics-page.js';
+import { adminReturnsPage } from './views/admin/returns-page.js';
 app.route('/torob_api/v3', torobApi);
 app.route('/api/torob/v3', torobApi);
 app.route('/wp-json/wcpe/v1', wcpeApi);
@@ -482,6 +568,40 @@ app.use('*', async (c, next) => {
             const q = new URL(c.req.url).search || '';
             return c.redirect(trimmed + q, 301);
         }
+    }
+    return next();
+});
+// ===== 2026-12-26 (بخش یازدهم/۸): ریدایرکت‌های 301 مدیریت‌شده =====
+// با کش ۳۰ ثانیه‌ای در حافظه؛ تشخیص حلقه (حداکثر ۳ پرش)؛ شمارش hits.
+let redirectCache = { rows: null, at: 0 };
+function loadRedirects() {
+    if (Date.now() - redirectCache.at > 30_000) {
+        try { redirectCache.rows = db.prepare(`SELECT old_path, new_path FROM redirects WHERE is_active = 1`).all(); }
+        catch { redirectCache.rows = []; }
+        redirectCache.at = Date.now();
+    }
+    return redirectCache.rows || [];
+}
+app.use('*', async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return next();
+    const p = c.req.path;
+    const row = loadRedirects().find(r => r.old_path === p);
+    if (row) {
+        // جلوگیری از حلقه: زنجیره حداکثر ۳ پرش، مقصد نباید خودِ مبدأ باشد
+        if (row.new_path === p) return next();
+        let hops = 0;
+        let target = row.new_path;
+        let cur = row.old_path;
+        while (hops < 3) {
+            const nxt = loadRedirects().find(r => r.old_path === target);
+            if (!nxt) break;
+            if (nxt.new_path === cur || nxt.new_path === target) return next();
+            target = nxt.new_path;
+            cur = nxt.old_path;
+            hops++;
+        }
+        db.prepare(`UPDATE redirects SET hits = hits + 1 WHERE old_path = ?`).run(p);
+        return c.redirect(target, 301);
     }
     return next();
 });
@@ -570,6 +690,7 @@ app.get('/order-success/:orderNumber', (c) => c.html(orderSuccessPage(c.req.para
 app.get('/login', (c) => c.html(loginPage()));
 app.get('/register', (c) => c.html(registerPage()));
 app.get('/account', (c) => c.html(accountPage()));
+app.get('/compare', (c) => c.html(comparePage(requestOriginFromHono(c))));
 app.get('/about', (c) => c.html(aboutPage()));
 app.get('/contact', (c) => c.html(contactPage()));
 app.get('/privacy', (c) => c.html(privacyPage()));
@@ -586,15 +707,15 @@ app.get('/admin', (c) => c.html(dashboardPage()));
 app.get('/admin/products', (c) => c.html(adminProductsPage()));
 // V4: صفحهٔ بازطراحی‌شدهٔ مدیریت سفارش‌ها (حجم بالا) جایگزین نسخه قبلی
 app.get('/admin/orders', (c) => c.html(adminOrdersV2Page()));
-app.get('/admin/shipping-methods', (c) => c.html(adminShippingMethodsPage())); // روش‌های ارسال (2026-12-24)
 app.get('/admin/tickets', (c) => c.html(adminTicketsPage()));
 app.get('/admin/sms', (c) => c.html(adminSmsPage()));
-// SMS Campaigns (2026-12-20): پیامک گروهی و کمپین‌ها + دفترچه مخاطبان
+// 2026-12-26 (مأموریت جامع): صفحات ماژول پیامک گروهی/کمپین‌ها — قبلاً در منو بودند
+// ولی روت نداشتند (404). ترتیب: مسیرهای ثابت قبل از :id.
 app.get('/admin/sms-campaigns', (c) => c.html(adminSmsCampaignsPage()));
-app.get('/admin/sms-campaigns/new', (c) => c.html(adminSmsCampaignWizardPage()));
-app.get('/admin/sms-campaigns/:id', (c) => c.html(adminSmsCampaignReportPage(parseInt(c.req.param('id'), 10))));
-app.get('/admin/sms-campaigns/:id/edit', (c) => c.html(adminSmsCampaignWizardPage(parseInt(c.req.param('id'), 10))));
 app.get('/admin/sms-contacts', (c) => c.html(adminSmsContactsPage()));
+app.get('/admin/sms-campaigns/new', (c) => c.html(adminSmsCampaignWizardPage(null)));
+app.get('/admin/sms-campaigns/:id/edit', (c) => c.html(adminSmsCampaignWizardPage(c.req.param('id'))));
+app.get('/admin/sms-campaigns/:id', (c) => c.html(adminSmsCampaignReportPage(c.req.param('id'))));
 app.get('/admin/backup', (c) => c.html(adminBackupPage()));
 app.get('/admin/comments', (c) => c.html(adminCommentsPage()));
 app.get('/admin/posts', (c) => c.html(adminPostsPage()));
@@ -629,6 +750,23 @@ app.get('/admin/finance', (c) => c.html(adminFinancePage()));
 app.get('/admin/tasks', (c) => c.html(adminTasksPage()));
 app.get('/admin/staff', (c) => c.html(adminStaffPage()));
 app.get('/admin/torob', (c) => c.html(adminTorobPage()));
+// FIX 2026-12-26: صفحهٔ «روش‌های ارسال» — فایل view موجود بود ولی روت نداشت
+app.get('/admin/shipping-methods', (c) => c.html(adminShippingMethodsPage()));
+// مأموریت 2026-12-26: صفحهٔ مدیریت مرجوعی‌ها
+app.get('/admin/returns', (c) => c.html(adminReturnsPage()));
+// مأموریت 2026-12-26: صفحهٔ ایمیل و SMTP
+app.get('/admin/email', (c) => c.html(adminEmailPage()));
+app.get('/admin/analytics', (c) => c.html(adminAnalyticsPage()));
+app.get('/admin/b2b', (c) => c.html(adminB2BPage()));
+app.get('/admin/security', (c) => c.html(adminSecurityPage()));
+// صفحات ماژول‌های بخش یازدهم مأموریت
+app.get('/admin/variants', (c) => c.html(adminVariantsPage()));
+app.get('/admin/bundles', (c) => c.html(adminBundlesPage()));
+app.get('/admin/suppliers', (c) => c.html(adminSuppliersPage()));
+app.get('/admin/warranty', (c) => c.html(adminWarrantyPage()));
+app.get('/admin/warehouses', (c) => c.html(adminWarehousesPage()));
+app.get('/admin/redirects', (c) => c.html(adminRedirectsPage()));
+app.get('/admin/monitoring', (c) => c.html(adminMonitoringPage()));
 // صفحات چاپ (پشت گیت /admin/*): فاکتور تکی/گروهی + لیست بسته‌بندی
 app.get('/admin/print/invoice/:ids', (c) => c.html(invoicePrintPage(c.req.param('ids'))));
 app.get('/admin/print/packing/:ids', (c) => c.html(packingPrintPage(c.req.param('ids'))));

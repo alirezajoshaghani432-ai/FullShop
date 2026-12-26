@@ -1,13 +1,14 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import db from '../db/index.js';
-import { authOptional, authRequired, adminRequired } from '../middleware/auth.js';
-import { generateOrderNumber, getSetting, logActivity, friendlyDbError } from '../utils/helpers.js';
+import { authOptional, authRequired, adminRequired, requirePerm } from '../middleware/auth.js';
+import { generateOrderNumber, getSetting, logActivity, friendlyDbError , zodIssuesMessage } from '../utils/helpers.js';
 import { toEnDigits } from '../utils/contact.js';
 import { notifyOrderCreated, notifyOrderStatus, notifyOrderPayment } from '../utils/sms.js';
 import { catVisSql } from '../utils/catvis.js';
 import { searchClause } from '../utils/search.js';
-import { validateDiscountCode, consumeDiscountCode } from '../utils/discounts.js';
+import { validateDiscountCode, consumeDiscountAtomic } from '../utils/discounts.js';
+import { resolveB2BPrice, groupMinOrderTotal } from '../utils/b2b-pricing.js';
 const orders = new Hono();
 // Round 11 (2026-11-03): max lengths = DB column sizes. Longer input used to hit
 // MySQL «Data too long» -> «خطای داخلی سرور» for the customer at checkout.
@@ -20,18 +21,28 @@ const orderSchema = z.object({
     shipping_postal: z.string().trim().max(20, 'کد پستی معتبر نیست').optional(),
     notes: z.string().trim().max(2000, 'توضیحات بیش از حد طولانی است (حداکثر ۲۰۰۰ کاراکتر)').optional(),
     payment_method: z.enum(['card', 'gateway', 'cod']).optional(),
+    // FIX 2026-12-26: روش ارسال انتخابی مشتری — هزینه همیشه سمت سرور از DB
+    shipping_method_id: z.coerce.number().int().positive().optional(),
+    // 2026-12-26 (بخش هفتم): منبع ورود سفارش (UTM) — فقط برچسب‌های کمپین، بدون PII
+    utm_source: z.string().trim().max(190, 'برچسب UTM بیش از حد طولانی است').optional().or(z.literal('')),
+    utm_medium: z.string().trim().max(190).optional().or(z.literal('')),
+    utm_campaign: z.string().trim().max(190).optional().or(z.literal('')),
     torob_clid: z.string().trim().max(190).optional(),
     // MP-ADMIN 2026-12-12: کد تخفیف اختیاری — همیشه سمت سرور اعتبارسنجی می‌شود
     discount_code: z.string().trim().max(64).optional(),
-    // روش ارسال (2026-12-24): شناسهٔ روش انتخابی مشتری؛ هزینه فقط سمت سرور از
-    // جدول shipping_methods خوانده می‌شود و به مبلغ ارسالی مرورگر اعتماد نمی‌شود.
-    shipping_method_id: z.coerce.number().int().positive().optional(),
     // V4 2026-12-12: توکن ایدمپوتنس — ارسال دوبارهٔ درخواست پرداخت هرگز دو سفارش نمی‌سازد
     client_token: z.string().trim().max(64).optional(),
     items: z.array(z.object({
         product_id: z.number().int().positive(),
-        quantity: z.number().int().positive().max(10000, 'تعداد سفارش بیش از حد مجاز است')
-    })).min(1, 'سبد خرید خالی است').max(100, 'تعداد اقلام سبد خرید بیش از حد مجاز است')
+        quantity: z.number().int().positive().max(10000, 'تعداد سفارش بیش از حد مجاز است'),
+        // 2026-12-26 (بخش یازدهم/۲): واریانت اختیاری — قیمت/موجودی مستقل واریانت
+        variant_id: z.number().int().positive().optional()
+    })).min(1, 'سبد خرید خالی است').max(100, 'تعداد اقلام سبد خرید بیش از حد مجاز است'),
+    // 2026-12-26 (بخش یازدهم/۳): باندل‌ها — موجودی از اجزا کنترل می‌شود
+    bundles: z.array(z.object({
+        bundle_id: z.number().int().positive(),
+        quantity: z.number().int().positive().max(10000)
+    })).max(10, 'حداکثر ۱۰ باندل در هر سفارش').optional()
 });
 // Create order (guest or logged-in)
 orders.post('/', authOptional, async (c) => {
@@ -39,7 +50,7 @@ orders.post('/', authOptional, async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = orderSchema.safeParse(body);
     if (!parsed.success) {
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     }
     const d = parsed.data;
     // V4 idempotency: the checkout page generates a client token; if the payment
@@ -51,49 +62,93 @@ orders.post('/', authOptional, async (c) => {
             return c.json({ success: true, data: { ...existing, duplicate: true }, message: 'این سفارش قبلاً ثبت شده است', code: 200 });
         }
     }
+    const b2bApplied = [];
     // Merge duplicate product lines first: the same product_id may appear more than
     // once in the cart, and validating each line independently against the original
     // stock lets a client oversell (stock goes negative). Aggregate quantities per
     // product so the cumulative amount is checked against available stock.
     const mergedQty = new Map();
     for (const it of d.items) {
-        mergedQty.set(it.product_id, (mergedQty.get(it.product_id) || 0) + it.quantity);
+        const mkey = `${it.product_id}:${it.variant_id || 0}`;
+        mergedQty.set(mkey, (mergedQty.get(mkey) || 0) + it.quantity);
     }
     // Validate stock and compute totals
     let subtotal = 0;
     const validatedItems = [];
-    for (const [productId, quantity] of mergedQty) {
+    for (const [key, quantity] of mergedQty) {
+        const [productId, variantId] = key.split(':').map(Number);
         const p = db.prepare(`SELECT * FROM products WHERE id = ? AND status = 'active'${catVisSql('category_id')}`).get(productId);
         if (!p)
             return c.json({ success: false, message: `محصول با شناسه ${productId} یافت نشد`, code: 400 }, 400);
-        if (p.stock < quantity) {
+        let variantRow = null;
+        if (variantId) {
+            // 2026-12-26 (بخش یازدهم/۲): واریانت — قیمت و موجودی مستقل واریانت
+            variantRow = db.prepare(`SELECT * FROM product_variants WHERE id = ? AND product_id = ? AND is_active = 1`).get(variantId, productId);
+            if (!variantRow)
+                return c.json({ success: false, message: `واریانت انتخابی برای «${p.name}» معتبر نیست`, code: 400 }, 400);
+            if (variantRow.stock < quantity)
+                return c.json({ success: false, message: `موجودی واریانت انتخابی «${p.name}» کافی نیست (موجودی: ${variantRow.stock})`, code: 400 }, 400);
+        }
+        else if (p.stock < quantity) {
             return c.json({ success: false, message: `موجودی محصول «${p.name}» کافی نیست (موجودی: ${p.stock})`, code: 400 }, 400);
         }
-        const unitPrice = p.discount_price || p.price;
+        let unitPrice;
+        if (variantRow) {
+            unitPrice = Number(variantRow.discount_price && variantRow.discount_price < variantRow.price ? variantRow.discount_price : variantRow.price);
+        }
+        else {
+            // 2026-12-26 (بخش نهم): قیمت واحد همیشه سمت سرور resolve می‌شود —
+            // قیمت گروه/پلکانی B2B فقط برای گروه‌های مجاز؛ محصولات عادی بدون تغییر.
+            const b2b = resolveB2BPrice(p, user, quantity);
+            unitPrice = b2b.price;
+            if (b2b.applied.length) b2bApplied.push({ product_id: p.id, applied: b2b.applied, price: unitPrice });
+        }
         // S2 (2026-11-03): a product without a price («استعلام قیمت») must never be
         // ordered for 0 toman.
         if (!(Number(unitPrice) > 0))
             return c.json({ success: false, message: `قیمت «${p.name}» مشخص نیست — برای استعلام قیمت با کارشناسان تماس بگیرید`, code: 400 }, 400);
         const itemTotal = unitPrice * quantity;
         subtotal += itemTotal;
-        validatedItems.push({ product: p, quantity, unit_price: unitPrice, total: itemTotal });
+        validatedItems.push({ product: p, quantity, unit_price: unitPrice, total: itemTotal, variant: variantRow });
     }
-    // روش ارسال (2026-12-24): اگر فروشگاه روش ارسال فعال دارد، انتخاب روشِ معتبر
-    // الزامی است و هزینه فقط سمت سرور از جدول shipping_methods خوانده می‌شود.
-    // اگر هنوز هیچ روشی تعریف نشده، رفتار قبلی (هزینهٔ ثابت settings) حفظ می‌شود
-    // تا فروشگاه‌های موجود بدون تعریف روش، در ثبت سفارش دچار مشکل نشوند.
-    const activeShipMethods = db.prepare(`SELECT * FROM shipping_methods WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`).all();
-    let shippingCost = 0;
-    let shipMethod = null;
-    if (activeShipMethods.length > 0) {
-        shipMethod = d.shipping_method_id ? activeShipMethods.find(m => m.id === d.shipping_method_id) : null;
-        if (!shipMethod) {
-            return c.json({ success: false, message: 'لطفاً یکی از روش‌های ارسال فعال را انتخاب کنید', code: 400 }, 400);
+    // 2026-12-26 (بخش یازدهم/۳): باندل‌ها — قیمت باندل به جمع اضافه می‌شود؛
+    // موجودی اجزا فقط داخل تراکنش ثبت سفارش چک و کسر می‌شود (ضد فروش بیش از موجودی).
+    const validatedBundles = [];
+    if (Array.isArray(d.bundles) && d.bundles.length) {
+        for (const bd of d.bundles) {
+            const b = db.prepare(`SELECT * FROM bundles WHERE id = ? AND is_active = 1`).get(bd.bundle_id);
+            if (!b)
+                return c.json({ success: false, message: `باندل با شناسه ${bd.bundle_id} یافت نشد یا غیرفعال است`, code: 400 }, 400);
+            const comps = db.prepare(`
+                SELECT bi.*, p.name AS product_name, p.stock AS product_stock FROM bundle_items bi
+                LEFT JOIN products p ON p.id = bi.product_id WHERE bi.bundle_id = ?`).all(b.id);
+            for (const comp of comps) {
+                if (!comp.product_id)
+                    return c.json({ success: false, message: `جزء باندل «${b.title}» به محصول متصل نیست`, code: 400 }, 400);
+                const need = Number(comp.quantity) * bd.quantity;
+                if (Number(comp.product_stock || 0) < need)
+                    return c.json({ success: false, message: `موجودی «${comp.product_name}» برای باندل «${b.title}» کافی نیست (نیاز: ${need})`, code: 400 }, 400);
+            }
+            const itemTotal = Number(b.price) * bd.quantity;
+            subtotal += itemTotal;
+            validatedBundles.push({ bundle: b, quantity: bd.quantity, unit_price: Number(b.price), total: itemTotal, components: comps });
         }
-        shippingCost = Math.max(0, Number(shipMethod.cost) || 0);
     }
-    else {
-        shippingCost = parseInt(getSetting('shipping_cost', '500000')) || 0;
+    // 2026-12-26 FIX (بازگردانی قابلیت ۲۰۲۶-۱۲-۲۴): اگر فروشگاه «روش ارسال» فعال
+    // دارد، هزینه فقط از جدول shipping_methods سمت سرور خوانده می‌شود (snapshot
+    // id + نام در سفارش). هیچ روشی تعریف نشده باشد = رفتار قبلی (هزینه ثابت تنظیمات).
+    const shipMethods = db.prepare(`SELECT id, name, cost FROM shipping_methods WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`).all();
+    let shippingCost = parseInt(getSetting('shipping_cost', '500000'));
+    let shippingMethodId = null;
+    let shippingMethodName = null;
+    if (shipMethods.length) {
+        const mid = parseInt(d.shipping_method_id || '0', 10);
+        const m = shipMethods.find(x => x.id === mid);
+        if (!m)
+            return c.json({ success: false, message: 'لطفاً یکی از روش‌های ارسال فعال را انتخاب کنید', code: 400 }, 400);
+        shippingCost = Number(m.cost) || 0;
+        shippingMethodId = m.id;
+        shippingMethodName = m.name;
     }
     // VAT (voice n9): computed ONLY here, at order submission — the storefront
     // does not show it while browsing; the final payable amount (incl. tax)
@@ -115,12 +170,20 @@ orders.post('/', authOptional, async (c) => {
     // تخفیف هرگز از مبلغ سبد نمی‌تواند بیشتر شود و در رکورد سفارش ثبت می‌شود.
     let discountAmount = 0;
     let discountCodeStored = null;
+    let discountCodeId = null;
     if (d.discount_code) {
-        const v = validateDiscountCode(d.discount_code, subtotal);
+        // 2026-12-26: اعتبارسنجی با هویت مشتری و اقلام سبد (محدودیت محصول/دسته،
+        // سقف هر مشتری، سفارش اول) — تطبیق نهایی و مصرف داخل تراکنش انجام می‌شود
+        const v = validateDiscountCode(d.discount_code, subtotal, { user_id: user?.id || null, items: validatedItems.map(x => ({ product_id: x.product.id, category_id: x.product.category_id })) });
         if (!v.ok) return c.json({ success: false, message: `کد تخفیف: ${v.message}`, code: 400 }, 400);
         discountAmount = v.amount;
         discountCodeStored = v.code;
+        discountCodeId = v.id;
     }
+    // 2026-12-26 (بخش نهم): حداقل مبلغ سفارش گروه B2B — سمت سرور کنترل می‌شود
+    const minOrder = groupMinOrderTotal(user);
+    if (minOrder > 0 && subtotal < minOrder)
+        return c.json({ success: false, message: `حداقل مبلغ سفارش گروه خرید شما ${new Intl.NumberFormat('fa-IR').format(minOrder)} تومان است`, code: 400 }, 400);
     const finalTotal = Math.max(0, total - discountAmount);
     const orderNumber = generateOrderNumber();
     // Resolve the payment method against what the shop actually has enabled, so a
@@ -138,7 +201,19 @@ orders.post('/', authOptional, async (c) => {
             const stockStmt = db.prepare(`UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?`);
             const stockAfter = db.prepare(`SELECT stock FROM products WHERE id = ?`);
             const afterQty = [];
+            const deferredVariantMoves = [];
             for (const v of validatedItems) {
+                if (v.variant) {
+                    // واریانت: کسر از موجودی واریانت (مستقل از موجودی کل محصول)
+                    const vsr = db.prepare(`UPDATE product_variants SET stock = stock - ? WHERE id = ? AND stock >= ?`).run(v.quantity, v.variant.id, v.quantity);
+                if (!vsr || Number(vsr.changes) === 0) {
+                    const err = new Error(`موجودی واریانت «${v.product.name}» در لحظه ثبت سفارش به پایان رسید`);
+                    err.isStockRace = true;
+                    throw err;
+                }
+                    deferredVariantMoves.push({ pid: v.product.id, qty: -v.quantity, vid: v.variant.id, after: null });
+                    continue;
+                }
                 const sr = stockStmt.run(v.quantity, v.product.id, v.quantity);
                 if (!sr || Number(sr.changes) === 0) {
                     const err = new Error(`موجودی محصول «${v.product.name}» در لحظه ثبت سفارش به پایان رسید`);
@@ -148,17 +223,46 @@ orders.post('/', authOptional, async (c) => {
                 const after = stockAfter.get(v.product.id);
                 afterQty.push({ id: v.product.id, qty: v.quantity, after: Number(after?.stock ?? 0) });
             }
-            const result = db.prepare(`INSERT INTO orders (order_number, user_id, customer_name, customer_phone, customer_email, shipping_address, shipping_city, shipping_postal, notes, subtotal, shipping_cost, tax, total, status, payment_method, payment_status, torob_clid, discount_code, discount_amount, client_token, shipping_method_id, shipping_method_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending', ?, ?, ?, ?, ?, ?)`).run(orderNumber, user?.id || null, d.customer_name, d.customer_phone, d.customer_email || null, d.shipping_address, d.shipping_city || null, d.shipping_postal || null, d.notes || null, subtotal, shippingCost, taxTotal, finalTotal, payMethod, d.torob_clid || null, discountCodeStored, discountAmount, d.client_token || null, shipMethod ? shipMethod.id : null, shipMethod ? shipMethod.name : null);
-            const createdOrderId = result.lastInsertRowid;
-            const itemStmt = db.prepare(`INSERT INTO order_items (order_id, product_id, product_name, product_sku, unit_price, quantity, total) VALUES (?, ?, ?, ?, ?, ?, ?)`);
-            for (const v of validatedItems) {
-                itemStmt.run(createdOrderId, v.product.id, v.product.name, v.product.sku, v.unit_price, v.quantity, v.total);
+            // باندل‌ها: کسر موجودی همهٔ اجزا داخل همین تراکنش
+            for (const vb of (validatedBundles || [])) {
+                for (const comp of vb.components) {
+                    const sr = stockStmt.run(comp.quantity * vb.quantity, comp.product_id, comp.quantity * vb.quantity);
+                    if (!sr || Number(sr.changes) === 0) {
+                        const err = new Error(`موجودی «${comp.product_name}» برای باندل «${vb.bundle.title}» در لحظه ثبت سفارش به پایان رسید`);
+                        err.isStockRace = true;
+                        throw err;
+                    }
+                    const after = stockAfter.get(comp.product_id);
+                    afterQty.push({ id: comp.product_id, qty: comp.quantity * vb.quantity, after: Number(after?.stock ?? 0), bundle: vb.bundle.title });
+                }
             }
-            // V4: every stock change goes to the warehouse ledger (linked to the order)
+            const result = db.prepare(`INSERT INTO orders (order_number, user_id, customer_name, customer_phone, customer_email, shipping_address, shipping_city, shipping_postal, notes, subtotal, shipping_cost, tax, total, status, payment_method, payment_status, torob_clid, discount_code, discount_amount, client_token, shipping_method_id, shipping_method_name, utm_source, utm_medium, utm_campaign) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(orderNumber, user?.id || null, d.customer_name, d.customer_phone, d.customer_email || null, d.shipping_address, d.shipping_city || null, d.shipping_postal || null, d.notes || null, subtotal, shippingCost, taxTotal, finalTotal, payMethod, d.torob_clid || null, discountCodeStored, discountAmount, d.client_token || null, shippingMethodId, shippingMethodName, d.utm_source || null, d.utm_medium || null, d.utm_campaign || null);
+            const createdOrderId = result.lastInsertRowid;
+            const itemStmt = db.prepare(`INSERT INTO order_items (order_id, product_id, product_name, product_sku, unit_price, quantity, total, variant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+            for (const v of validatedItems) {
+                const vLabel = v.variant ? (() => { let a; try { a = JSON.parse(v.variant.attributes || '{}'); } catch { a = {}; } return Object.entries(a).map(([k, x]) => `${k}: ${x}`).join(' — '); })() : '';
+                itemStmt.run(createdOrderId, v.product.id, v.product.name + (vLabel ? ` (${vLabel})` : ''), v.variant?.sku || v.product.sku, v.unit_price, v.quantity, v.total, v.variant?.id || null);
+            }
+            for (const vb of (validatedBundles || [])) {
+                itemStmt.run(createdOrderId, null, `باندل: ${vb.bundle.title}`, null, vb.unit_price, vb.quantity, vb.total, null);
+            }
+            const mvStmt = db.prepare(`INSERT INTO stock_movements (product_id, delta, stock_after, reason, ref_type, ref_id, user_name, note) VALUES (?, ?, ?, 'order', 'order', ?, NULL, ?)`);
+            for (const vm of deferredVariantMoves) {
+                const vAfter = db.prepare(`SELECT stock FROM product_variants WHERE id = ?`).get(vm.vid);
+                mvStmt.run(vm.pid, vm.qty, Number(vAfter?.stock ?? 0), createdOrderId, `کسری موجودی واریانت (${vm.vid}) هنگام ثبت سفارش`);
+            }
+            for (const a of afterQty) {
+                if (a.bundle) mvStmt.run(a.id, -a.qty, a.after, createdOrderId, `کسری موجودی جزء باندل «${a.bundle}»`);
+            }
+            // V4: هر تغییر موجودی در دفتر انبار ثبت می‌شود (سفارش‌های معمولی)
             const mv = db.prepare(`INSERT INTO stock_movements (product_id, delta, stock_after, reason, ref_type, ref_id, user_name, note) VALUES (?, ?, ?, 'order', 'order', ?, NULL, 'کسری موجودی هنگام ثبت سفارش')`);
-            for (const a of afterQty) mv.run(a.id, -a.qty, a.after, createdOrderId);
+            for (const a of afterQty) { if (!a.bundle) mv.run(a.id, -a.qty, a.after, createdOrderId); }
             // V4: initial status history row
             db.prepare(`INSERT INTO order_status_history (order_id, from_status, to_status, note, user_name) VALUES (?, NULL, 'pending', 'ثبت سفارش', NULL)`).run(createdOrderId);
+            // 2026-12-26: مصرف هم‌زمان-امن کد تخفیف داخل همان تراکنش
+            if (discountCodeId && discountCodeStored) {
+                consumeDiscountAtomic(discountCodeId, discountCodeStored, user?.id || null, createdOrderId, discountAmount);
+            }
             return createdOrderId;
         });
         orderId = tx();
@@ -167,10 +271,14 @@ orders.post('/', authOptional, async (c) => {
         if (e && e.isStockRace) {
             return c.json({ success: false, message: e.message, code: 409 }, 409);
         }
+        // 2026-12-26: مسابقه ظرفیت کد تخفیف → پیام مودبانه 409
+        if (e && e.isDiscountRace) {
+            return c.json({ success: false, message: e.message, code: 409 }, 409);
+        }
         // Two requests raced with the same client_token — the winner already
         // created the order; return it instead of a 500.
         if (d.client_token && /UNIQUE/i.test(String(e?.message || ''))) {
-            duplicateHit = db.prepare(`SELECT id, order_number, total, payment_method FROM orders WHERE client_token = ?`).get(d.client_token);
+            const duplicateHit = db.prepare(`SELECT id, order_number, total, payment_method FROM orders WHERE client_token = ?`).get(d.client_token);
             if (duplicateHit) {
                 return c.json({ success: true, data: { ...duplicateHit, duplicate: true }, message: 'این سفارش قبلاً ثبت شده است', code: 200 });
             }
@@ -180,18 +288,21 @@ orders.post('/', authOptional, async (c) => {
     logActivity({
         user_id: user?.id || null, user_name: user?.full_name || d.customer_name,
         action: 'create', entity_type: 'order', entity_id: orderId,
-        details: { order_number: orderNumber, total: finalTotal, discount: discountAmount, shipping_cost: shippingCost, shipping_method: shipMethod ? shipMethod.name : null },
+        details: { order_number: orderNumber, total: finalTotal, discount: discountAmount },
         ip_address: c.req.header('x-forwarded-for') || 'local'
     });
-    if (discountCodeStored) consumeDiscountCode(discountCodeStored);
+    // مصرف کد داخل تراکنش انجام شد (consumeDiscountAtomic) — اینجا فقط لاگ
     notifyOrderCreated({ order_number: orderNumber, customer_name: d.customer_name, customer_phone: d.customer_phone, total: finalTotal });
+    // 2026-12-26: اعلان ایمیلی ثبت سفارش (صف‌بندی‌شده — هرگز ثبت سفارش را بلاک/مختل نمی‌کند)
+    if (d.customer_email) import('../utils/email.js').then(m => m.notifyOrderCreatedEmail({ id: orderId, order_number: orderNumber, customer_name: d.customer_name, customer_email: d.customer_email, total: finalTotal, payment_status: 'unpaid' })).catch(() => { });
     return c.json({ success: true, data: { id: orderId, order_number: orderNumber, total: finalTotal, discount: discountAmount, payment_method: payMethod }, message: 'سفارش با موفقیت ثبت شد', code: 200 });
 });
 // MP-ADMIN 2026-12-12: public validation endpoint for the checkout UI —
 // computes the real server-side discount for the given cart subtotal.
 orders.post('/validate-discount', async (c) => {
+    const user = c.get('user') || null;
     const body = await c.req.json().catch(() => ({}));
-    const v = validateDiscountCode(body.code, body.subtotal);
+    const v = validateDiscountCode(body.code, body.subtotal, { user_id: user?.id || null, items: Array.isArray(body.items) ? body.items.slice(0, 100) : [] });
     return c.json({ success: v.ok, data: v.ok ? { code: v.code, amount: v.amount, type: v.type, value: v.value, description: v.description } : null, message: v.ok ? 'کد تخفیف اعمال شد' : v.message, code: v.ok ? 200 : 400 }, v.ok ? 200 : 400);
 });
 // List orders (admin sees all, user sees own)
@@ -247,17 +358,47 @@ orders.get('/:id', authRequired, (c) => {
     return c.json({ success: true, data: { ...order, items }, code: 200 });
 });
 // Get by order number (for confirmation page)
+// 2026-12-26 (بخش یازدهم/۴): مهمانِ بدون احراز فقط فیلدهای عمومی را می‌بیند —
+// آدرس/تلفن/ایمیل/یادداشت هیچ‌گاه بدون احراز هویت افشا نمی‌شود.
 orders.get('/by-number/:orderNumber', authOptional, (c) => {
     const user = c.get('user');
     const orderNumber = c.req.param('orderNumber');
     const order = db.prepare(`SELECT * FROM orders WHERE order_number = ?`).get(orderNumber);
     if (!order)
         return c.json({ success: false, message: 'سفارش یافت نشد', code: 404 }, 404);
-    if (user && user.role !== 'admin' && order.user_id && order.user_id !== user.id) {
-        return c.json({ success: false, message: 'دسترسی غیرمجاز', code: 403 }, 403);
+    const privileged = (user && (user.role === 'admin' || !order.user_id || order.user_id === user.id));
+    const items = db.prepare(`SELECT id, product_id, product_name, product_sku, unit_price, quantity, total, variant_id FROM order_items WHERE order_id = ?`).all(order.id);
+    if (privileged) {
+        return c.json({ success: true, data: { ...order, items }, code: 200 });
     }
-    const items = db.prepare(`SELECT * FROM order_items WHERE order_id = ?`).all(order.id);
-    return c.json({ success: true, data: { ...order, items }, code: 200 });
+    const { customer_email, customer_phone, shipping_address, shipping_postal, notes, user_id, client_token, admin_note, ...limited } = order;
+    return c.json({ success: true, data: { ...limited, items: items.map(i => ({ product_name: i.product_name, quantity: i.quantity, total: i.total })) }, code: 200 });
+});
+
+// پیگیری امن سفارش مهمان: شماره سفارش + تطابق تلفن (بخش یازدهم/۴)
+orders.post('/track', (c) => {
+    const body = c.req.json ? null : null;
+    return (async () => {
+        const b = await c.req.json().catch(() => ({}));
+        const on = String(b.order_number || '').trim().slice(0, 40);
+        const phone = String(b.phone || '').replace(/[^0-9]/g, '').slice(-10);
+        if (!on || phone.length < 10)
+            return c.json({ success: false, message: 'شماره سفارش و شماره تلفن ثبت‌شده را وارد کنید', code: 400 }, 400);
+        const order = db.prepare(`SELECT * FROM orders WHERE order_number = ?`).get(on);
+        if (!order || String(order.customer_phone || '').replace(/[^0-9]/g, '').slice(-10) !== phone)
+            return c.json({ success: false, message: 'ترکیب شماره سفارش و تلفن با هیچ سفارشی مطابقت ندارد', code: 404 }, 404);
+        const history = db.prepare(`SELECT from_status, to_status, note, created_at FROM order_status_history WHERE order_id = ? ORDER BY id ASC`).all(order.id);
+        const items = db.prepare(`SELECT product_name, quantity, total FROM order_items WHERE order_id = ?`).all(order.id);
+        return c.json({
+            success: true,
+            data: {
+                order_number: order.order_number, status: order.status, payment_status: order.payment_status,
+                payment_method: order.payment_method, tracking_code: order.tracking_code || null,
+                total: order.total, created_at: order.created_at, items, history
+            },
+            code: 200
+        });
+    })();
 });
 // Submit a card-to-card transfer receipt (guest or owner) — the actual "payment step"
 const receiptSchema = z.object({
@@ -277,7 +418,7 @@ orders.post('/by-number/:orderNumber/receipt', authOptional, async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = receiptSchema.safeParse(body);
     if (!parsed.success)
-        return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+        return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     db.prepare(`UPDATE orders SET payment_ref = ?, payment_note = ?, payment_status = 'awaiting_review', payment_method = COALESCE(payment_method, 'card'), updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
         .run(d.payment_ref, (d.payment_note || '').trim() || null, order.id);
@@ -290,8 +431,8 @@ orders.post('/by-number/:orderNumber/receipt', authOptional, async (c) => {
     return c.json({ success: true, message: 'رسید پرداخت شما ثبت شد و پس از بررسی تایید می‌شود', code: 200 });
 });
 
-// Update payment status (admin only)
-orders.put('/:id/payment', adminRequired, async (c) => {
+// Update payment status (admin only) — 2026-12-26: مجوز تفکیکی orders.payment
+orders.put('/:id/payment', requirePerm('orders.payment'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -311,7 +452,7 @@ orders.put('/:id/payment', adminRequired, async (c) => {
 
 // Update status (admin only) — V4: delegates to the shared transition logic
 // (stock restore/deduct with warehouse ledger + status history + SMS).
-orders.put('/:id/status', adminRequired, async (c) => {
+orders.put('/:id/status', requirePerm('orders.status'), async (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const body = await c.req.json().catch(() => ({}));
@@ -352,7 +493,7 @@ function deleteOrdersTx(rows) {
     });
     tx();
 }
-orders.post('/bulk-delete', adminRequired, async (c) => {
+orders.post('/bulk-delete', requirePerm('orders.delete'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const schema = z.object({
@@ -389,7 +530,7 @@ orders.post('/bulk-delete', adminRequired, async (c) => {
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'bulk_delete', entity_type: 'order', entity_id: 0, details: { count: rows.length, by: d.ids ? 'ids' : 'status:' + d.status } });
     return c.json({ success: true, data: { deleted: rows.length }, message: `${rows.length} سفارش حذف شد`, code: 200 });
 });
-orders.delete('/:id', adminRequired, (c) => {
+orders.delete('/:id', requirePerm('orders.delete'), (c) => {
     const user = c.get('user');
     const id = parseInt(c.req.param('id') || '0');
     const existing = db.prepare(`SELECT id, status FROM orders WHERE id = ?`).get(id);

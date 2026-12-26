@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const __PROJ_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 import db from '../db/index.js';
 import { adminRoleRequired, ADMIN_ROLES, sectionsOfRole, ADMIN_SHARED_SECTIONS, adminRoleOf } from '../middleware/auth.js';
-import { logActivity, getSetting } from '../utils/helpers.js';
+import { logActivity, getSetting , zodIssuesMessage } from '../utils/helpers.js';
 import { validateDiscountCode } from '../utils/discounts.js';
 import { sendBulk, smsEnabled } from '../utils/sms.js';
 import { cacheStats, cacheClearAll } from '../utils/ssr-cache.js';
@@ -131,8 +131,20 @@ const discountSchema = z.object({
     starts_at: z.string().regex(/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$/, 'تاریخ شروع نامعتبر (YYYY-MM-DD)').optional().or(z.literal('')),
     ends_at: z.string().regex(/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$/, 'تاریخ پایان نامعتبر').optional().or(z.literal('')),
     is_active: z.union([z.literal(0), z.literal(1)]).optional(),
-    description: z.string().trim().max(255).optional()
+    description: z.string().trim().max(255).optional(),
+    // 2026-12-26 (بخش یازدهم/۱): محدودیت‌های دقیق‌تر کد تخفیف
+    per_user_limit: z.number().int().min(0).max(1000000).optional(),
+    first_order_only: z.union([z.literal(0), z.literal(1)]).optional(),
+    restrict_type: z.enum(['none', 'products', 'categories']).optional(),
+    restrict_ids: z.union([z.string(), z.array(z.number().int().positive())]).optional()
 });
+function normRestrictIds(v) {
+    if (Array.isArray(v)) return JSON.stringify(v);
+    if (typeof v === 'string' && v.trim()) {
+        try { const arr = JSON.parse(v); if (Array.isArray(arr)) return JSON.stringify(arr.map(x => Number(x))); } catch { }
+    }
+    return null;
+}
 function normDate(d) {
     if (!d) return null;
     const s = String(d).replace('T', ' ').slice(0, 19);
@@ -145,13 +157,13 @@ extras.get('/admin/discounts', adminRoleRequired('orders'), (c) => {
 extras.post('/admin/discounts', adminRoleRequired('orders'), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = discountSchema.safeParse(body);
-    if (!parsed.success) return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     if (d.type === 'percent' && d.value > 100) return c.json({ success: false, message: 'درصد تخفیف حداکثر ۱۰۰ است', code: 400 }, 400);
     try {
-        db.prepare(`INSERT INTO discount_codes (code, type, value, min_subtotal, max_uses, starts_at, ends_at, is_active, description)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(d.code.toUpperCase(), d.type, d.value, d.min_subtotal || 0, d.max_uses || 0, normDate(d.starts_at), normDate(d.ends_at), d.is_active === 0 ? 0 : 1, d.description || '');
+        db.prepare(`INSERT INTO discount_codes (code, type, value, min_subtotal, max_uses, starts_at, ends_at, is_active, description, per_user_limit, first_order_only, restrict_type, restrict_ids)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(d.code.toUpperCase(), d.type, d.value, d.min_subtotal || 0, d.max_uses || 0, normDate(d.starts_at), normDate(d.ends_at), d.is_active === 0 ? 0 : 1, d.description || '', d.per_user_limit || 0, d.first_order_only || 0, d.restrict_type || 'none', normRestrictIds(d.restrict_ids));
     } catch (e) {
         if (/UNIQUE/i.test(e.message)) return c.json({ success: false, message: 'این کد قبلاً ثبت شده است', code: 409 }, 409);
         return c.json({ success: false, message: 'ثبت ناموفق: ' + friendly(e), code: 500 }, 500);
@@ -166,10 +178,10 @@ extras.put('/admin/discounts/:id', adminRoleRequired('orders'), async (c) => {
     if (!row) return c.json({ success: false, message: 'کد پیدا نشد', code: 404 }, 404);
     const body = await c.req.json().catch(() => ({}));
     const parsed = discountSchema.safeParse({ ...row, ...body, code: body.code !== undefined ? body.code : row.code });
-    if (!parsed.success) return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
-    db.prepare(`UPDATE discount_codes SET code = ?, type = ?, value = ?, min_subtotal = ?, max_uses = ?, starts_at = ?, ends_at = ?, is_active = ?, description = ? WHERE id = ?`)
-        .run(d.code.toUpperCase(), d.type, d.value, d.min_subtotal || 0, d.max_uses || 0, normDate(d.starts_at), normDate(d.ends_at), d.is_active === 0 ? 0 : 1, d.description || '', id);
+    db.prepare(`UPDATE discount_codes SET code = ?, type = ?, value = ?, min_subtotal = ?, max_uses = ?, starts_at = ?, ends_at = ?, is_active = ?, description = ?, per_user_limit = ?, first_order_only = ?, restrict_type = ?, restrict_ids = ? WHERE id = ?`)
+        .run(d.code.toUpperCase(), d.type, d.value, d.min_subtotal || 0, d.max_uses || 0, normDate(d.starts_at), normDate(d.ends_at), d.is_active === 0 ? 0 : 1, d.description || '', d.per_user_limit || 0, d.first_order_only || 0, d.restrict_type || 'none', normRestrictIds(d.restrict_ids), id);
     const user = c.get('user');
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'update', entity_type: 'discount', entity_id: id });
     return c.json({ success: true, message: 'کد تخفیف به‌روزرسانی شد', code: 200 });
@@ -218,7 +230,7 @@ extras.get('/admin/banners', adminRoleRequired('products'), (c) => {
 extras.post('/admin/banners', adminRoleRequired('products'), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const parsed = bannerSchema.safeParse(body);
-    if (!parsed.success) return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     if (!validBannerImage(d.image_desktop) || !validBannerImage(d.image_mobile))
         return c.json({ success: false, message: 'آدرس تصویر بنر معتبر نیست', code: 400 }, 400);
@@ -238,7 +250,7 @@ extras.put('/admin/banners/:id', adminRoleRequired('products'), async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const merged = { ...row, ...body, starts_at: body.starts_at !== undefined ? body.starts_at : (row.starts_at || ''), ends_at: body.ends_at !== undefined ? body.ends_at : (row.ends_at || '') };
     const parsed = bannerSchema.safeParse(merged);
-    if (!parsed.success) return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     if (!validBannerImage(d.image_desktop) || !validBannerImage(d.image_mobile))
         return c.json({ success: false, message: 'آدرس تصویر بنر معتبر نیست', code: 400 }, 400);
@@ -282,7 +294,7 @@ extras.post('/admin/sms/bulk', adminRoleRequired('support'), async (c) => {
         message: z.string().trim().min(2, 'متن پیامک الزامی است').max(500, 'متن پیامک حداکثر ۵۰۰ کاراکتر')
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const user = c.get('user');
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'create', entity_type: 'sms_bulk', details: { count: parsed.data.phones.length } });
     const r = await sendBulk(parsed.data.phones, parsed.data.message);
@@ -339,7 +351,7 @@ extras.post('/admin/gsc/config', adminRoleRequired('superadmin'), async (c) => {
         clientSecret: z.string().trim().max(200).optional()
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const saved = saveGscConfig(parsed.data);
     const user = c.get('user');
     logActivity({ user_id: user.id, user_name: user.full_name, action: 'update', entity_type: 'gsc_config', details: { saved } });
@@ -382,7 +394,7 @@ extras.post('/admin/gsc/query', adminRoleRequired(), async (c) => {
         rowLimit: z.number().int().min(1).max(5000).optional()
     });
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return c.json({ success: false, message: parsed.error.issues[0].message, code: 400 }, 400);
+    if (!parsed.success) return c.json({ success: false, message: zodIssuesMessage(parsed.error), code: 400 }, 400);
     const d = parsed.data;
     const dims = d.dimension === 'page' ? ['page'] : d.dimension === 'query' ? ['query'] : [];
     const r = await gscQuery({ startDate: d.startDate, endDate: d.endDate, dims, rowLimit: d.rowLimit });

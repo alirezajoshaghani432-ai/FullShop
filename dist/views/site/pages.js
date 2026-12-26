@@ -1192,6 +1192,10 @@ export function productPage(slug, reqOrigin = '', opts = {}) {
             </div>
           </div>
           <button onclick="addNow()" class="nc-btn-primary nc-buybox-add"><i class="fas fa-cart-plus ml-2"></i>افزودن به سبد خرید</button>` : (p.stock > 0 ? '<div class="nc-pdp-unavailable nc-price-ask-note"><i class="fas fa-circle-info ml-1"></i>قیمت این کالا متغیر است؛ برای استعلام قیمت و ثبت سفارش با کارشناسان تماس بگیرید.</div>' : '<div class="nc-pdp-unavailable">این محصول در حال حاضر موجود نیست</div>')}
+          <div class="nc-buybox-secondary" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button onclick="wishlistToggle(${p.id}, this)" id="wishlist-btn" class="nc-buybox-invoice" style="flex:initial"><i class="far fa-heart ml-1"></i><span>علاقه‌مندی</span></button>
+            <button onclick="compareAdd(${p.id})" class="nc-buybox-invoice" style="flex:initial"><i class="fas fa-scale-balanced ml-1"></i>افزودن به مقایسه</button>
+          </div>
           <a href="${esc(chatLink)}"${chatExternal ? ' target="_blank" rel="noopener"' : ''} class="nc-buybox-chat"><i class="fas fa-headset ml-2"></i>${esc(expertLabel)}</a>
           <a href="/cart" class="nc-buybox-invoice"><i class="fas fa-file-invoice ml-2"></i>دریافت پیش‌فاکتور</a>
           <div class="nc-pdp-trust">
@@ -2236,6 +2240,8 @@ export function accountPage() {
         const tabs = [
           { k: 'profile', l: 'پروفایل', i: 'fa-user' },
           { k: 'orders', l: 'سفارش‌های من', i: 'fa-cart-shopping' },
+          { k: 'returns', l: 'مرجوعی‌های من', i: 'fa-rotate-left' },
+          { k: 'wishlist', l: 'علاقه‌مندی‌ها', i: 'fa-heart' },
           { k: 'tickets', l: 'تیکت‌های من', i: 'fa-headset' },
           { k: 'password', l: hasPw ? 'تغییر رمز عبور' : 'تعیین رمز عبور', i: hasPw ? 'fa-key' : 'fa-lock-open' }
         ];
@@ -2268,6 +2274,8 @@ export function accountPage() {
         } catch (e) {}
         if (tab === 'profile') loadProfile();
         else if (tab === 'orders') loadOrders();
+        else if (tab === 'returns') loadReturns();
+        else if (tab === 'wishlist') loadWishlist();
         else if (tab === 'tickets') loadTickets();
         else if (tab === 'password') loadPassword();
       }
@@ -2326,7 +2334,7 @@ export function accountPage() {
           if (!items.length) { c.innerHTML = '<div class="nc-empty-box"><i class="fas fa-cart-shopping"></i>هنوز سفارشی ثبت نکرده‌اید.</div>'; return; }
           const map = { pending: ['در انتظار', 'badge-pending'], confirmed: ['تایید شده', 'badge-confirmed'], shipping: ['در حال ارسال', 'badge-shipping'], delivered: ['تحویل شده', 'badge-delivered'], cancelled: ['لغو شده', 'badge-cancelled'] };
           c.innerHTML = '<div class="nc-static-card nc-table-wrap"><table class="nc-table"><thead><tr><th>شماره سفارش</th><th>تاریخ</th><th>مبلغ</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>' +
-            items.map(o => \`<tr><td class="nc-mono">\${ncpEsc(o.order_number)}</td><td>\${formatDate(o.created_at)}</td><td>\${formatPrice(o.total)} تومان</td><td><span class="badge \${(map[o.status]||['','badge-closed'])[1]}">\${(map[o.status]||[o.status])[0]}</span></td><td><button onclick="viewOrder(\${o.id})" class="nc-link-btn">جزئیات</button></td></tr>\`).join('') +
+            items.map(o => \`<tr><td class="nc-mono">\${ncpEsc(o.order_number)}</td><td>\${formatDate(o.created_at)}</td><td>\${formatPrice(o.total)} تومان</td><td><span class="badge \${(map[o.status]||['','badge-closed'])[1]}">\${(map[o.status]||[o.status])[0]}</span></td><td><button onclick="viewOrder(\${o.id})" class="nc-link-btn">جزئیات</button>\${o.status === 'delivered' ? ' <button onclick="viewReturnForm(' + o.id + ')" class="nc-link-btn" style="color:#c2410c">درخواست مرجوعی</button>' : ''}</td></tr>\`).join('') +
             '</tbody></table></div>';
         } catch (e) { c.innerHTML = '<div class="nc-notice">خطا</div>'; }
       }
@@ -2355,6 +2363,115 @@ export function accountPage() {
             </div>\`;
           c.innerHTML = html;
         } catch (e) { c.innerHTML = '<div class="nc-notice">خطا در دریافت جزئیات سفارش</div>'; }
+      };
+      // =====================================================================
+      //  2026-12-26 (مأموریت جامع): مرجوعی‌های من — فهرست درخواست‌ها + فرم ثبت
+      // =====================================================================
+      var RT_MAP = { pending: ['در انتظار بررسی', 'badge-pending'], reviewing: ['در حال بررسی', 'badge-confirmed'], approved: ['تأیید شده', 'badge-confirmed'], rejected: ['رد شده', 'badge-cancelled'], received: ['کالا دریافت شد', 'badge-shipping'], completed: ['تکمیل شد', 'badge-delivered'], cancelled: ['لغو شده', 'badge-cancelled'] };
+      async function loadReturns() {
+        const c = document.getElementById('tab-content');
+        c.innerHTML = '<div class="nc-static-card nc-pending"><span class="spinner"></span></div>';
+        try {
+          const r = await axios.get('/api/account/returns');
+          const items = (r.data.data && r.data.data.items) || [];
+          if (!items.length) { c.innerHTML = '<div class="nc-empty-box"><i class="fas fa-rotate-left"></i>درخواست مرجوعی ثبت‌نشده‌ای ندارید. برای سفارش‌های تحویل‌شده، از بخش «سفارش‌های من» می‌توانید درخواست مرجوعی ثبت کنید.</div>'; return; }
+          let html = '<div class="nc-static-card nc-table-wrap"><table class="nc-table"><thead><tr><th>#</th><th>سفارش</th><th>مبلغ بازپرداخت</th><th>وضعیت</th><th>تاریخ</th><th>عملیات</th></tr></thead><tbody>' +
+            items.map(x => \`<tr><td>\${x.id}</td><td class="nc-mono">\${ncpEsc(x.order_number)}</td><td>\${formatPrice(x.refund_amount)} تومان</td><td><span class="badge \${(RT_MAP[x.status]||['','badge-closed'])[1]}">\${(RT_MAP[x.status]||[x.status])[0]}</span></td><td>\${formatDate(x.created_at)}</td><td><button onclick="viewReturnDetail(\${x.id})" class="nc-link-btn">جزئیات</button></td></tr>\`).join('') +
+            '</tbody></table></div>';
+          c.innerHTML = html;
+        } catch (e) { c.innerHTML = '<div class="nc-notice">خطا در دریافت مرجوعی‌ها</div>'; }
+      }
+      window.viewReturnDetail = async function (id) {
+        const c = document.getElementById('tab-content');
+        c.innerHTML = '<div class="nc-static-card nc-pending"><span class="spinner"></span></div>';
+        try {
+          const r = await axios.get('/api/account/returns/' + id);
+          const x = r.data.data;
+          let html = \`<button onclick="loadReturns()" class="nc-link-btn" style="margin-bottom:12px"><i class="fas fa-arrow-right ml-1"></i>بازگشت به مرجوعی‌ها</button>
+            <div class="nc-static-card" style="margin-bottom:16px">
+              <h3 class="nc-card-title">درخواست مرجوعی #\${x.id} — سفارش \${ncpEsc(x.order_number)}</h3>
+              <div class="nc-comment-date">\${formatDate(x.created_at)} — وضعیت: \${(RT_MAP[x.status]||[x.status])[0]}</div>
+              <div class="nc-table-wrap" style="margin-top:10px"><table class="nc-table"><thead><tr><th>کالا</th><th>تعداد</th><th>دلیل</th></tr></thead><tbody>\`;
+          (x.items || []).forEach(i => { html += \`<tr><td>\${ncpEsc(i.product_name)}</td><td>\${formatPrice(i.quantity)}</td><td>\${ncpEsc(i.reason)}</td></tr>\`; });
+          html += \`</tbody></table></div>\`;
+          if (x.admin_note) html += \`<div class="nc-field-hint" style="margin-top:8px">پاسخ پشتیبانی: \${ncpEsc(x.admin_note)}</div>\`;
+          html += \`</div>
+            <div class="nc-static-card"><h3 class="nc-card-title">تاریخچه وضعیت</h3><ul style="list-style:none;padding:0;font-size:13px;color:#555">\`;
+          (x.events || []).forEach(ev => { html += \`<li style="padding:4px 0;border-bottom:1px dashed #eee">\${formatDate(ev.created_at)} — \${(RT_MAP[ev.to_status]||[ev.to_status])[0]}\${ev.note ? ' — ' + ncpEsc(ev.note) : ''}</li>\`; });
+          html += '</ul></div>';
+          c.innerHTML = html;
+        } catch (e) { c.innerHTML = '<div class="nc-notice">خطا در دریافت جزئیات مرجوعی</div>'; }
+      };
+      window.viewReturnForm = async function (orderId) {
+        const c = document.getElementById('tab-content');
+        c.innerHTML = '<div class="nc-static-card nc-pending"><span class="spinner"></span></div>';
+        try {
+          const r = await axios.get('/api/orders/' + orderId);
+          const o = r.data.data;
+          let html = \`<button onclick="loadOrders()" class="nc-link-btn" style="margin-bottom:12px"><i class="fas fa-arrow-right ml-1"></i>بازگشت به سفارش‌ها</button>
+            <div class="nc-static-card">
+              <h3 class="nc-card-title">درخواست مرجوعی برای سفارش \${ncpEsc(o.order_number)}</h3>
+              <form id="return-form" class="nc-form">
+                <p class="nc-field-hint">کالاها، تعداد و دلیل مرجوعی را مشخص کنید. موجودی و بازپرداخت پس از بررسی و تأیید پشتیبانی و دریافت کالا اعمال می‌شود.</p>
+                <table class="nc-table" style="font-size:13px"><thead><tr><th></th><th>کالا</th><th>تعداد قابل مرجوعی</th><th>دلیل مرجوعی *</th></tr></thead><tbody>\`;
+          (o.items || []).forEach((i, ix) => {
+            html += \`<tr><td><input type="checkbox" class="rt-item" data-item="\${i.id}" data-name="\${ncpEsc(i.product_name)}" data-qty="\${i.quantity}"></td><td>\${ncpEsc(i.product_name)}</td><td><input type="number" class="nc-input rt-qty" data-item="\${i.id}" min="1" max="\${i.quantity}" value="1" style="width:80px"></td><td><input type="text" class="nc-input rt-reason" data-item="\${i.id}" placeholder="مثلاً: کالا معیوب بود" maxlength="500"></td></tr>\`;
+          });
+          html += \`</tbody></table>
+                <div style="margin-top:10px"><label class="nc-form-label">توضیحات تکمیلی</label><textarea name="customer_note" rows="2" class="nc-input" maxlength="2000" placeholder="اختیاری"></textarea></div>
+                <div style="margin-top:10px"><label class="nc-form-label">تصویر مدرک (اختیاری — JPG/PNG/WebP تا ۵ مگابایت)</label><input type="file" id="rt-evidence" accept="image/jpeg,image/png,image/webp" class="nc-input" style="padding:6px"></div>
+                <button type="submit" class="nc-btn-primary" style="margin-top:12px">ثبت درخواست مرجوعی</button>
+              </form>
+            </div>\`;
+          c.innerHTML = html;
+          document.getElementById('return-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const chosen = [];
+            document.querySelectorAll('.rt-item:checked').forEach(cb => {
+              const iid = cb.getAttribute('data-item');
+              const qty = parseInt((document.querySelector('.rt-qty[data-item="' + iid + '"]') || {}).value || '1', 10);
+              const reason = (document.querySelector('.rt-reason[data-item="' + iid + '"]') || {}).value || '';
+              chosen.push({ order_item_id: parseInt(iid, 10), quantity: qty, reason: reason.trim() });
+            });
+            if (!chosen.length) { toast('حداقل یک کالا را انتخاب کنید', 'error'); return; }
+            const fd = new FormData();
+            fd.append('payload', JSON.stringify({ order_id: orderId, items: chosen, customer_note: (e.target.elements.customer_note || {}).value || '' }));
+            const f = document.getElementById('rt-evidence');
+            if (f && f.files && f.files[0]) fd.append('evidence', f.files[0]);
+            const btn = e.target.querySelector('button[type=submit]');
+            btn.disabled = true; const orig = btn.innerHTML; btn.innerHTML = '<span class="spinner"></span> در حال ثبت...';
+            try {
+              const r2 = await axios.post('/api/account/returns', fd);
+              toast(r2.data.message || 'درخواست ثبت شد', 'success');
+              tab = 'returns'; loadReturns();
+            } catch (err) {
+              toast(err.response?.data?.message || 'خطا در ثبت درخواست', 'error');
+              btn.disabled = false; btn.innerHTML = orig;
+            }
+          });
+        } catch (e2) { c.innerHTML = '<div class="nc-notice">خطا در بارگذاری فرم مرجوعی</div>'; }
+      };
+      // علاقه‌مندی‌ها (2026-12-26) — فهرست ماندگار با وضعیت موجودی
+      async function loadWishlist() {
+        const c = document.getElementById('tab-content');
+        c.innerHTML = '<div class="nc-static-card nc-pending"><span class="spinner"></span></div>';
+        try {
+          const r = await axios.get('/api/account/wishlist');
+          const items = (r.data.data && r.data.data.items) || [];
+          if (!items.length) { c.innerHTML = '<div class="nc-empty-box"><i class="fas fa-heart"></i>فهرست علاقه‌مندی‌های شما خالی است. از صفحهٔ محصول با دکمهٔ «علاقه‌مندی» اضافه کنید.</div>'; return; }
+          let html = '<div class="nc-static-card nc-table-wrap"><table class="nc-table"><thead><tr><th>کالا</th><th>قیمت</th><th>موجودی</th><th>عملیات</th></tr></thead><tbody>' +
+            items.map(x => {
+              const pr = x.discount_price && x.discount_price < x.price ? x.discount_price : x.price;
+              return \`<tr><td><a href="/product/\${encodeURIComponent(x.slug)}">\${ncpEsc(x.name)}</a></td><td>\${Number(pr) > 0 ? formatPrice(pr) + ' تومان' : 'استعلامی'}</td><td>\${x.in_stock ? '<span class="badge badge-delivered">موجود</span>' : '<span class="badge badge-cancelled">ناموجود</span>'}</td><td>\${Number(pr) > 0 && x.in_stock ? \`<button onclick="addToCartQuick('\${ncpEsc(x.slug)}', event)" class="nc-link-btn">افزودن به سبد</button> \` : ''}<button onclick="wishlistRemove(\${x.id})" class="nc-link-btn" style="color:#c2410c">حذف</button></td></tr>\`;
+            }).join('') + '</tbody></table></div>';
+          c.innerHTML = html;
+        } catch (e) { c.innerHTML = '<div class="nc-notice">خطا در دریافت علاقه‌مندی‌ها</div>'; }
+      }
+      window.wishlistRemove = async function (pid) {
+        try {
+          await axios.delete('/api/account/wishlist/' + pid);
+          toast('حذف شد', 'success'); loadWishlist();
+        } catch (e) { toast((e.response?.data?.message) || 'خطا', 'error'); }
       };
       async function loadTickets() {
         const c = document.getElementById('tab-content');
@@ -2820,4 +2937,84 @@ export function homeLandingPage(slug, reqOrigin = '') {
         currentPath: '/h/' + hp.slug,
         reqOrigin,
     }, content);
+}
+
+// =====================================================================
+//  مقایسه محصولات (2026-12-26 — بخش هشتم مأموریت) — جدول مشخصات واقعی
+//  ثبت‌شدهٔ هر محصول + برجسته‌سازی تفاوت‌ها + سقف ۴ محصول + گروه دسته‌بندی.
+//  هیچ مشخصات ساختگی ساخته نمی‌شود؛ فقط specs واقعی دیتابیس نمایش داده می‌شود.
+// =====================================================================
+export function comparePage(reqOrigin) {
+    const content = `
+    <div class="nc-container nc-page">
+      <nav class="nc-breadcrumb"><a href="/">خانه</a> <i class="fas fa-angle-left"></i> <span>مقایسه محصولات</span></nav>
+      <h1 class="nc-page-title">مقایسه محصولات</h1>
+      <div id="compare-root">
+        <div class="nc-empty"><span class="spinner"></span></div>
+      </div>
+    </div>
+    <script>
+      function cmpGetList() { try { return JSON.parse(localStorage.getItem('ncp_compare') || '[]').slice(0, 4); } catch (e) { return []; } }
+      function esc2(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+      function fp2(n) { try { return new Intl.NumberFormat('fa-IR').format(Number(n) || 0); } catch (e) { return String(n); } }
+      window.renderCompare = async function () {
+        var root = document.getElementById('compare-root');
+        var ids = cmpGetList();
+        if (ids.length < 2) {
+          root.innerHTML = '<div class="nc-empty-box"><i class="fas fa-scale-balanced"></i>برای مقایسه، از صفحهٔ محصول حداقل دو محصول را «افزودن به مقایسه» کنید.<br><small style="color:#999">حداکثر ۴ محصول هم‌زمان قابل مقایسه است.</small></div>';
+          return;
+        }
+        root.innerHTML = '<div class="nc-static-card nc-pending"><span class="spinner"></span></div>';
+        try {
+          var r = await axios.get('/api/products/compare', { params: { ids: ids.join(',') } });
+          var items = (r.data.data && r.data.data.items) || [];
+          if (items.length < 2) { root.innerHTML = '<div class="nc-empty-box"><i class="fas fa-triangle-exclamation"></i>محصولات انتخابی برای مقایسه در دسترس نیستند. فهرست را پاک کنید.</div><div style="text-align:center"><button onclick="localStorage.removeItem(\'ncp_compare\');renderCompare()" class="nc-link-btn">پاک کردن فهرست مقایسه</button></div>'; return; }
+          // کلیدهای مشخصات واقعی موجود در محصولات انتخابی (هیچ چیز ساختگی اضافه نمی‌شود)
+          var allSpecs = [];
+          items.forEach(function (p) { try { var sp = JSON.parse(p.specs || '{}'); Object.keys(sp).forEach(function (k) { if (allSpecs.indexOf(k) === -1) allSpecs.push(k); }); } catch (e) {} });
+          var catName = items[0].category_name || '';
+          function cell(p, key) {
+            var v = null;
+            try { v = (JSON.parse(p.specs || '{}'))[key]; } catch (e) {}
+            return v === null || v === undefined || v === '' ? '<span style="color:#ccc">—</span>' : esc2(String(v));
+          }
+          function diffRow(key) {
+            var vals = items.map(function (p) { try { return String((JSON.parse(p.specs || '{}'))[key] ?? ''); } catch (e) { return ''; } });
+            var uniq = {};
+            vals.forEach(function (v) { uniq[v] = 1; });
+            return Object.keys(uniq).length > 1;
+          }
+          var h = '';
+          if (catName) h += '<div class="nc-field-hint" style="margin-bottom:8px">گروه کالا: <b>' + esc2(catName) + '</b> — مقایسه بر اساس مشخصات فنی ثبت‌شدهٔ هر کالا</div>';
+          h += '<div class="nc-static-card nc-table-wrap"><table class="nc-table" style="font-size:13px"><thead><tr><th style="min-width:90px">ویژگی</th>';
+          items.forEach(function (p) {
+            var img = p.image ? (p.image.startsWith('http') ? p.image : '/static/uploads/' + p.image) : '';
+            h += '<th><div style="text-align:center">' + (img ? '<img src="' + esc2(img) + '" alt="" style="width:64px;height:64px;object-fit:contain;margin-bottom:4px">' : '') +
+              '<a href="/product/' + encodeURIComponent(p.slug) + '" style="font-weight:normal">' + esc2(p.name) + '</a><br>' +
+              (Number(p.stock) > 0 ? '<span class="badge badge-delivered">موجود</span>' : '<span class="badge badge-cancelled">ناموجود</span>') +
+              '<button onclick="cmpRemoveItem(' + p.id + ')" class="nc-link-btn" style="color:#c2410c;font-size:11px">حذف</button></div></th>';
+          });
+          h += '</tr></thead><tbody>';
+          h += '<tr><td><b>قیمت</b></td>' + items.map(function (p) { var pr = p.discount_price && p.discount_price < p.price ? p.discount_price : p.price; return '<td>' + (Number(pr) > 0 ? fp2(pr) + ' تومان' : 'استعلامی') + '</td>'; }).join('') + '</tr>';
+          h += '<tr><td><b>برند / مدل</b></td>' + items.map(function (p) { return '<td>' + esc2(p.sku ? 'مدل: ' + p.sku : '—') + '</td>'; }).join('') + '</tr>';
+          allSpecs.forEach(function (k) {
+            var diff = diffRow(k);
+            h += '<tr' + (diff ? ' style="background:#fff7ed"' : '') + '><td><b>' + esc2(k) + '</b>' + (diff ? ' <span class="badge badge-pending" style="font-size:10px">متفاوت</span>' : '') + '</td>' + items.map(function (p) { return '<td>' + cell(p, k) + '</td>'; }).join('') + '</tr>';
+          });
+          h += '</tbody></table></div>';
+          if (!allSpecs.length) h += '<div class="nc-field-hint">برای این محصولات مشخصات فنی ثبت نشده است؛ قیمت و موجودی بالا مقایسه می‌شوند.</div>';
+          root.innerHTML = h;
+        } catch (e) {
+          root.innerHTML = '<div class="nc-notice">خطا در بارگذاری مقایسه</div>';
+        }
+      };
+      window.cmpRemoveItem = function (pid) {
+        var list = cmpGetList().filter(function (x) { return x !== pid; });
+        localStorage.setItem('ncp_compare', JSON.stringify(list));
+        renderCompare();
+      };
+      ncpReady(function () { renderCompare(); });
+    </script>
+  `;
+    return mpLayout({ title: 'مقایسه محصولات', currentPath: '/compare', reqOrigin }, content);
 }

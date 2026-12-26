@@ -64,6 +64,36 @@ document.getElementById('admin-login-form').addEventListener('submit', async (e)
   try {
     const r = await axios.post('/api/auth/login', data);
     if (r.data.success) {
+      // 2026-12-26: گام دوم ورود — حساب مدیر دارای 2FA
+      if (r.data.data && r.data.data.need_2fa) {
+        var twoFaBox = document.getElementById('twofa-box');
+        if (!twoFaBox) {
+          twoFaBox = document.createElement('div');
+          twoFaBox.id = 'twofa-box';
+          twoFaBox.innerHTML = '<label style="display:block;font-size:12px;color:#475569;margin:10px 0 4px">کد احراز هویت دومرحله‌ای (اپ Authenticator یا کد بازیابی)</label>' +
+            '<input id="twofa-code" inputmode="numeric" autocomplete="one-time-code" placeholder="۶ رقمی یا کد بازیابی" style="width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;letter-spacing:2px" dir="ltr">' +
+            '<button id="twofa-btn" type="button" style="width:100%;margin-top:8px;background:#4f46e5;color:#fff;border:0;border-radius:8px;padding:9px;cursor:pointer;font-weight:bold">تأیید و ورود</button>';
+          e.target.parentNode.insertBefore(twoFaBox, e.target);
+          document.getElementById('twofa-btn').addEventListener('click', function () {
+            var code = document.getElementById('twofa-code').value.trim();
+            if (!code) { toast('کد را وارد کنید', 'error'); return; }
+            axios.post('/api/auth/2fa/verify', { challenge_token: r.data.data.challenge_token, code: code }).then(function (r2) {
+              if (r2.data.success) {
+                var t2 = r2.data.data.token, u2 = r2.data.data.user;
+                localStorage.setItem('admin_token', t2);
+                document.cookie = 'token=' + encodeURIComponent(t2) + '; path=/; max-age=' + (7 * 86400) + '; SameSite=Lax';
+                sessionStorage.setItem('admin_info', JSON.stringify(u2));
+                toast('ورود موفقیت‌آمیز', 'success');
+                setTimeout(() => location.href = '/admin', 500);
+              }
+            }).catch(function (e2) { toast((e2.response && e2.response.data && e2.response.data.message) || 'کد نادرست است', 'error'); });
+          });
+          twoFaBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        document.getElementById('twofa-code').focus();
+        btn.disabled = false; btn.innerHTML = orig;
+        return;
+      }
       const { token, user } = r.data.data;
       if (user.role !== 'admin') { toast('این حساب دسترسی پنل ندارد', 'error'); btn.disabled = false; btn.innerHTML = orig; return; }
       localStorage.setItem('admin_token', token);
@@ -73,12 +103,7 @@ document.getElementById('admin-login-form').addEventListener('submit', async (e)
       document.cookie = 'token=' + encodeURIComponent(token) + '; path=/; max-age=' + (7 * 86400) + '; SameSite=Lax';
       sessionStorage.setItem('admin_info', JSON.stringify(user));
       toast('ورود موفقیت‌آمیز', 'success');
-      // FIX 2026-12-24: پارامتر redirect فقط برای مسیرهای ادمین پذیرفته می‌شود
-      setTimeout(function () {
-        var rd = null;
-        try { rd = new URLSearchParams(location.search).get('redirect'); } catch (e3) { /* */ }
-        location.href = (rd && rd.indexOf('/admin') === 0) ? rd : '/admin';
-      }, 500);
+      setTimeout(() => location.href = '/admin', 500);
     }
   } catch (err) {
     toast(err.response?.data?.message || 'خطا', 'error');
@@ -87,37 +112,14 @@ document.getElementById('admin-login-form').addEventListener('submit', async (e)
 });
 // MP-ADMIN 2026-12-12: اگر نشست معتبری در localStorage هست ولی کوکی نبود
 // (مثلاً بعد از به‌روزرسانی)، خودترمیم و برگشت به پنل بدون تکرار لاگین.
-// FIX 2026-12-24 — حلقه ریدایرکت پیشخوان: قبلاً اگر هر توکنی در localStorage و
-// کوکی موجود بود — حتی خراب، منقضی یا متعلق به حساب مشتری — بی‌درنگ به /admin
-// ریدایرکت می‌شد؛ گارد سمت سرور آن را رد و به همین صفحه برمی‌گشت ⇒ حلقه
-// بی‌نهایت (GET /admin → 302 پشت سر هم) و فرم لاگین هرگز نمایش داده نمی‌شد.
-// اکنون برگشت به /admin فقط پس از تأیید توکن توسط سرور انجام می‌شود و در
-// صورت نامعتبر بودن، توکن و کوکی کهنه پاک می‌شوند تا فرم لاگین ظاهر شود.
 (function () {
   try {
     var t = localStorage.getItem('admin_token') || localStorage.getItem('ncp_token');
     if (!t) return;
+    var hasCookie = document.cookie.indexOf('token=') !== -1;
     document.cookie = 'token=' + encodeURIComponent(t) + '; path=/; max-age=' + (7 * 86400) + '; SameSite=Lax';
-    // اعتبارسنجی سمت سرور قبل از هر ریدایرکت — توکن کهنه دیگر حلقه نمی‌سازد
-    axios.get('/api/auth/me', { headers: { Authorization: 'Bearer ' + t } })
-      .then(function (r) {
-        var u = r.data && r.data.data;
-        if (r.data && r.data.success && u && u.role === 'admin') {
-          // نشست ادمین معتبر: خودترمیم و برگشت بی‌صدا به پیشخوان
-          location.replace('/admin');
-        } else { throw new Error('not-admin'); }
-      })
-      .catch(function () {
-        // توکن کهنه/نامعتبر/غیرادمین: پاک‌سازی کامل تا فرم لاگین نمایش داده شود
-        try {
-          localStorage.removeItem('admin_token');
-          localStorage.removeItem('ncp_token');
-          sessionStorage.removeItem('admin_info');
-        } catch (e2) { /* */ }
-        // پاک‌سازی کوکی در همه pathهای ممکن — هیچ نسخه کهنه‌ای باقی نمی‌ماند
-        document.cookie = 'token=; path=/; max-age=0; SameSite=Lax';
-        document.cookie = 'token=; path=/admin; max-age=0; SameSite=Lax';
-      });
+    // فقط وقتی نشست قبلاً کامل بوده بی‌صدا برگرد؛ بعد از لاگین تازه، handler خودش می‌برد
+    if (hasCookie) location.replace('/admin');
   } catch (e) { /* */ }
 })();
 </script>
@@ -1510,7 +1512,7 @@ export function adminCategoriesPage() {
               <div><label class="block text-xs mb-1 text-slate-500">توضیحات سئو</label><textarea name="seo_description" rows="2" class="w-full border rounded-lg px-3 py-2 text-sm">\${escAdmin(c.seo_description || '')}</textarea></div>
               <div><label class="block text-xs mb-1 text-slate-500">کلمات کلیدی</label><input name="seo_keywords" value="\${escAdmin(c.seo_keywords || '')}" class="w-full border rounded-lg px-3 py-2 text-sm"></div>
               <div><label class="block text-xs mb-1 text-slate-500">ویژگی‌های اختصاصی این دسته (هر خط یک ویژگی — دکمه «ویژگی‌های پیش‌فرض دسته» در فرم محصول از این لیست استفاده می‌کند)</label>
-                <textarea name="attribute_schema" rows="3" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="نسبت پورت‌ها&#10;استاندارد کابل&#10;توان مصرفی">\${escAdmin((Array.isArray(c.attribute_schema_obj) ? c.attribute_schema_obj : (function(){ try { return JSON.parse(c.attribute_schema || '[]'); } catch(e){ return []; } })()).join('\\n'))}</textarea></div>
+                <textarea name="attribute_schema" rows="3" class="w-full border rounded-lg px-3 py-2 text-sm" placeholder="نسبت پورت‌ها\nاستاندارد کابل\nتوان مصرفی">\${escAdmin((Array.isArray(c.attribute_schema_obj) ? c.attribute_schema_obj : (function(){ try { return JSON.parse(c.attribute_schema || '[]'); } catch(e){ return []; } })()).join('\\n'))}</textarea></div>
             </div>
           </div>
           <div class="flex gap-2 pt-3 border-t"><button type="submit" class="btn-indigo text-white px-5 py-2 rounded-lg text-sm">ذخیره</button><button type="button" onclick="closeModal(true)" class="px-5 py-2 bg-slate-200 rounded-lg text-sm">انصراف</button></div>
@@ -1863,6 +1865,123 @@ export function adminReportsPage(opts = {}) {
         document.getElementById('low-stock').innerHTML = low.length ? low.map(p => \`<div class="flex justify-between border-b py-2 text-sm"><span>\${escAdmin(p.name)}</span><span class="\${p.stock === 0 ? 'text-red-600' : 'text-amber-600'}">موجودی: \${p.stock}</span></div>\`).join('') : '<p class="text-slate-400 text-center py-6">همه محصولات موجود</p>';
       }
       loadReports();
+    </script>
+
+    <!-- ================= گزارش‌های پیشرفته فروش (2026-12-26 — بخش پنجم مأموریت) ================= -->
+    <div class="bg-white rounded-xl shadow-sm p-5 mt-6">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <h3 class="font-bold">گزارش‌های پیشرفتهٔ فروش <span class="text-xs font-normal text-slate-400">(منطقهٔ زمانی: تهران — بر پایهٔ کل دیتابیس، نه ۲۰۰ سفارش آخر)</span></h3>
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+          <label class="text-xs text-slate-500">از</label>
+          <input id="r2-from" type="date" class="border rounded-lg px-2 py-1.5">
+          <label class="text-xs text-slate-500">تا</label>
+          <input id="r2-to" type="date" class="border rounded-lg px-2 py-1.5">
+          <select id="r2-gran" class="border rounded-lg px-2 py-1.5">
+            <option value="daily">روزانه</option>
+            <option value="weekly">هفتگی</option>
+            <option value="monthly">ماهانه</option>
+            <option value="yearly">سالانه</option>
+          </select>
+          <button id="r2-go" class="bg-indigo-600 text-white rounded-lg px-3 py-1.5 text-xs">اعمال</button>
+          <button id="r2-csv" class="border border-slate-200 rounded-lg px-3 py-1.5 text-xs"><i class="fas fa-file-csv ml-1"></i>خروجی CSV</button>
+        </div>
+      </div>
+      <div id="r2-kpis" class="grid grid-cols-2 lg:grid-cols-6 gap-3"></div>
+      <div id="r2-compare" class="mt-3 text-xs text-slate-600"></div>
+      <div class="grid lg:grid-cols-2 gap-6 mt-5">
+        <div class="border rounded-xl p-4">
+          <h4 class="font-bold text-sm mb-2">روند فروش</h4>
+          <canvas id="r2-chart" height="110"></canvas>
+        </div>
+        <div class="border rounded-xl p-4">
+          <h4 class="font-bold text-sm mb-2">وضعیت سفارش‌ها و پرداخت</h4>
+          <div id="r2-status"></div>
+        </div>
+      </div>
+      <div class="grid lg:grid-cols-2 gap-6 mt-5">
+        <div class="border rounded-xl p-4"><h4 class="font-bold text-sm mb-2">پرفروش‌ترین محصولات</h4><div id="r2-top"></div></div>
+        <div class="border rounded-xl p-4"><h4 class="font-bold text-sm mb-2">کم‌فروش‌ترین / ناموجود</h4><div id="r2-low"></div></div>
+        <div class="border rounded-xl p-4"><h4 class="font-bold text-sm mb-2">عملکرد دسته‌بندی‌ها</h4><div id="r2-cats"></div></div>
+        <div class="border rounded-xl p-4"><h4 class="font-bold text-sm mb-2">عملکرد برندها</h4><div id="r2-brands"></div></div>
+      </div>
+      <div class="border rounded-xl p-4 mt-5"><h4 class="font-bold text-sm mb-2">گزارش مرجوعی‌ها</h4><div id="r2-returns"></div></div>
+    </div>
+
+    <script>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      var r2Chart = null;
+      function fp(n) { try { return new Intl.NumberFormat('fa-IR').format(Number(n) || 0); } catch (e) { return String(n); } }
+      function kpiCard(l, v, hint) { return '<div class="stat-card"><div class="text-xs text-slate-500">' + l + '</div><div class="text-lg font-bold mt-1">' + v + '</div>' + (hint ? '<div class="text-[10px] text-slate-400 mt-1">' + hint + '</div>' : '') + '</div>'; }
+      function delta(cur, prev) {
+        if (prev === null || prev === undefined) return '';
+        if (!prev) return cur ? '<span class="text-emerald-600">جدید</span>' : '—';
+        var d = Math.round((cur - prev) * 100 / prev);
+        return '<span class="' + (d >= 0 ? 'text-emerald-600' : 'text-red-600') + '">' + (d >= 0 ? '▲+' : '▼') + d + '٪</span> نسبت به دورهٔ قبل';
+      }
+      function rows(el, arr, cols) {
+        if (!arr || !arr.length) { $(el).innerHTML = '<p class="text-slate-400 text-center py-3 text-xs">داده‌ای نیست</p>'; return; }
+        $(el).innerHTML = '<table class="w-full text-xs"><thead class="text-slate-500 border-b"><tr>' + cols.map(function (c) { return '<th class="p-1.5 ' + (c[2] || 'text-right') + '">' + c[0] + '</th>'; }).join('') + '</tr></thead><tbody>' +
+          arr.map(function (x) { return '<tr class="border-b border-slate-50">' + cols.map(function (c) { return '<td class="p-1.5 ' + (c[2] || '') + '">' + c[1](x) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+      }
+      function load() {
+        var qs = '';
+        if ($('r2-from').value && $('r2-to').value) qs = '?from=' + $('r2-from').value + '&to=' + $('r2-to').value + '&granularity=' + $('r2-gran').value;
+        axios.get('/api/admin/reports2/sales' + qs).then(function (r) {
+          var d = r.data.data, k = d.kpis;
+          $('r2-kpis').innerHTML =
+            kpiCard('تعداد سفارش', fp(k.orders), delta(k.orders, d.previous_period && d.previous_period.kpis.orders)) +
+            kpiCard('مجموع فروش', fp(k.revenue) + ' ت', delta(k.revenue, d.previous_period && d.previous_period.kpis.revenue)) +
+            kpiCard('میانگین ارزش سبد', fp(k.aov) + ' ت', delta(k.aov, d.previous_period && d.previous_period.kpis.aov)) +
+            kpiCard('مشتری جدید', fp(k.new_customers), delta(k.new_customers, d.previous_period && d.previous_period.kpis.new_customers)) +
+            kpiCard('مشتری تکراری', fp(k.repeat_customers), '') +
+            kpiCard('سود ناخالص', (k.gross_profit === null ? 'نیاز به هزینهٔ خرید' : fp(k.gross_profit) + ' ت'), k.net_profit !== null ? 'خالص: ' + fp(k.net_profit) : 'سود خالص فقط با ثبت هزینهٔ خرید محاسبه می‌شود');
+          if (d.previous_period) $('r2-compare').innerHTML = 'دورهٔ قبل برای مقایسه: ' + d.previous_period.from + ' تا ' + d.previous_period.to;
+          var stFa = { pending: 'در انتظار', confirmed: 'تایید', shipping: 'ارسال', delivered: 'تحویل', cancelled: 'لغو' };
+          var payFa = { unpaid: 'پرداخت‌نشده', paid: 'پرداخت‌شده', pending: 'در انتظار پرداخت', awaiting_review: 'در انتظار بررسی رسید', failed: 'ناموفق', refunded: 'بازپرداخت‌شده' };
+          rows('r2-status', d.orders_by_status.map(function (x) { return { s: stFa[x.status] || x.status, n: x.n, a: x.amount }; }).concat(d.orders_by_payment.map(function (x) { return { s: 'پرداخت: ' + (payFa[x.payment_status] || x.payment_status), n: x.n, a: x.amount }; })),
+            [['وضعیت', function (x) { return x.s; }], ['تعداد', function (x) { return fp(x.n); }, 'text-center'], ['مبلغ', function (x) { return fp(x.a); }, 'text-left']]);
+          (window.chartReady || function (cb) { cb(); })(function () {
+            try {
+              if (r2Chart) r2Chart.destroy();
+              r2Chart = new Chart($('r2-chart'), {
+                type: 'bar',
+                data: { labels: d.series.map(function (x) { return x.bucket; }), datasets: [{ label: 'فروش (تومان)', data: d.series.map(function (x) { return x.revenue; }), backgroundColor: '#6366f1' }] },
+                options: { responsive: true, plugins: { legend: { display: false } } }
+              });
+            } catch (e) { console.error('r2 chart', e); }
+          });
+        });
+        var qs2 = qs.replace('&granularity=' + $('r2-gran').value, '');
+        axios.get('/api/admin/reports2/products' + qs2).then(function (r) {
+          var d = r.data.data;
+          rows('r2-top', d.top_products.slice(0, 8), [['محصول', function (x) { return x.product_name; }], ['تعداد', function (x) { return fp(x.qty); }, 'text-center'], ['درآمد', function (x) { return fp(x.revenue); }, 'text-left']]);
+          var low = d.low_products.filter(function (x) { return Number(x.sold_qty) === 0; }).slice(0, 8);
+          var oos = d.out_of_stock.slice(0, 8);
+          rows('r2-low', low.map(function (x) { return { name: x.name, qty: x.sold_qty, rev: x.revenue, stock: '' }; }), [['محصول (بدون فروش در بازه)', function (x) { return x.name; }], ['فروش', function (x) { return fp(x.qty); }, 'text-center']]);
+          if (oos.length) $('r2-low').innerHTML += '<div class="mt-2 text-xs text-red-600 font-bold">ناموجود:</div>' + oos.map(function (x) { return '<div class="text-xs border-b py-1">' + x.name + '</div>'; }).join('');
+          rows('r2-cats', d.categories, [['دسته', function (x) { return x.category; }], ['تعداد', function (x) { return fp(x.qty); }, 'text-center'], ['درآمد', function (x) { return fp(x.revenue); }, 'text-left']]);
+          rows('r2-brands', d.brands, [['برند', function (x) { return x.brand; }], ['تعداد', function (x) { return fp(x.qty); }, 'text-center'], ['درآمد', function (x) { return fp(x.revenue); }, 'text-left']]);
+        });
+        axios.get('/api/admin/reports2/returns' + qs2).then(function (r) {
+          var d = r.data.data;
+          var stFa = { pending: 'در انتظار', reviewing: 'در حال بررسی', approved: 'تأیید', rejected: 'رد', received: 'دریافت کالا', completed: 'تکمیل', cancelled: 'لغو' };
+          rows('r2-returns', d.by_status, [['وضعیت', function (x) { return stFa[x.status] || x.status; }], ['تعداد', function (x) { return fp(x.n); }, 'text-center'], ['مبلغ بازپرداخت', function (x) { return fp(x.amount); }, 'text-left']]);
+          if (d.top_returned.length) $('r2-returns').innerHTML += '<div class="mt-2 text-xs text-slate-500">بیشترین کالای مرجوعی: ' + d.top_returned.map(function (x) { return x.product_name + ' (' + x.qty + ')'; }).join('، ') + '</div>';
+        });
+      }
+      $('r2-go').onclick = load;
+      $('r2-csv').onclick = function () {
+        var qs = '?type=sales';
+        if ($('r2-from').value && $('r2-to').value) qs += '&from=' + $('r2-from').value + '&to=' + $('r2-to').value;
+        qs += '&granularity=' + $('r2-gran').value;
+        var t = (localStorage.getItem('admin_token') || localStorage.getItem('ncp_token') || '');
+        fetch('/api/admin/reports2/export.csv' + qs, { headers: { Authorization: 'Bearer ' + t } }).then(function (r) { return r.blob(); }).then(function (b) {
+          var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'radys-sales-report.csv'; a.click();
+        });
+      };
+      load();
+    })();
     </script>
   `;
     return adminLayout({ title: 'گزارش‌ها', currentPath: '/admin/reports', needsChart: true }, content);
@@ -3286,44 +3405,163 @@ export function adminSmsPage() {
 // ===== 2026-11-26: پشتیبان‌گیری (/admin/backup) — create / download / delete =====
 export function adminBackupPage() {
     const content = `
-    <div class="bg-white rounded-xl shadow-sm p-5">
+    <div class="bg-white rounded-xl shadow-sm p-5 mb-5">
       <div class="flex items-center justify-between flex-wrap gap-2 mb-1">
-        <h2 class="font-bold text-slate-800"><i class="fas fa-database ml-1 text-indigo-600"></i>پشتیبان‌گیری کامل</h2>
-        <button type="button" id="backup-create" class="btn-indigo text-white px-5 py-2.5 rounded-lg text-sm"><i class="fas fa-cloud-arrow-down ml-1"></i>ساخت پشتیبان جدید</button>
+        <h2 class="font-bold text-slate-800"><i class="fas fa-database ml-1 text-indigo-600"></i>مدیریت پشتیبان‌گیری و بازیابی</h2>
+        <span id="bk-health-summary" class="text-xs text-slate-400"></span>
       </div>
-      <p class="text-xs text-slate-500 mb-4 leading-6">هر پشتیبان یک فایل ZIP شامل <code>database.sql</code> (تمام داده‌های دیتابیس: محصولات، سفارش‌ها، مشتریان، تنظیمات و…) به‌همراه <b>تمام عکس‌های آپلودشده</b> است. ۱۰ پشتیبان آخر نگه‌داری می‌شوند و بقیه خودکار حذف می‌گردند. فایل را دانلود کنید و روی کامپیوتر خود یا فضای ابری نگه دارید.</p>
-      <div id="backup-out" class="text-sm text-slate-500 mb-3"></div>
-      <div id="backup-list" class="overflow-x-auto text-sm"><div class="text-center py-8"><span class="spinner"></span></div></div>
+      <p class="text-xs text-slate-500 mb-4 leading-6">نسخه پشتیبان شامل دیتابیس کامل، تصاویر آپلودشده و (به‌اختیار) فایل‌های کد است؛ خارج از مسیر عمومی سایت ذخیره می‌شود و فقط از همین صفحه قابل دانلود است. قبل از هر بازیابی، به‌صورت خودکار یک پشتیبان اضطراری گرفته می‌شود.</p>
+      <div id="bk-out" class="text-sm mb-3"></div>
+      <div class="grid md:grid-cols-3 gap-3 mb-3" id="bk-sections">
+        <label class="border border-slate-200 rounded-lg p-3 flex items-start gap-2 cursor-pointer hover:border-indigo-300">
+          <input type="checkbox" id="bk-sec-database" checked class="mt-1">
+          <span><b class="text-sm text-slate-700">دیتابیس کامل</b><span class="block text-xs text-slate-400 mt-1">محصولات، سفارش‌ها، مشتریان، دسته‌بندی‌ها، برندها، تنظیمات، روش‌های ارسال، پیامک و…</span></span>
+        </label>
+        <label class="border border-slate-200 rounded-lg p-3 flex items-start gap-2 cursor-pointer hover:border-indigo-300">
+          <input type="checkbox" id="bk-sec-uploads" checked class="mt-1">
+          <span><b class="text-sm text-slate-700">تصاویر و فایل‌ها</b><span class="block text-xs text-slate-400 mt-1">تصاویر محصولات، بنرها و فایل‌های بارگذاری‌شده توسط کاربران</span></span>
+        </label>
+        <label class="border border-slate-200 rounded-lg p-3 flex items-start gap-2 cursor-pointer hover:border-indigo-300">
+          <input type="checkbox" id="bk-sec-files" class="mt-1">
+          <span><b class="text-sm text-slate-700">فایل‌های کد</b><span class="block text-xs text-slate-400 mt-1">بک‌اند و فرانت‌اند — در بازیابی، فقط در پوشه staging استخراج می‌شود</span></span>
+        </label>
+      </div>
+      <div class="flex flex-wrap gap-2 items-center">
+        <input id="bk-label" placeholder="برچسب دلخواه (مثلاً قبل از تخفیف‌ها)" class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-64">
+        <button type="button" id="bk-create" class="btn-indigo text-white px-5 py-2 rounded-lg text-sm"><i class="fas fa-cloud-arrow-down ml-1"></i>ساخت پشتیبان</button>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl shadow-sm p-5 mb-5">
+      <h3 class="font-bold text-slate-800 text-sm mb-1"><i class="fas fa-file-arrow-up ml-1 text-indigo-600"></i>بارگذاری فایل پشتیبان</h3>
+      <p class="text-xs text-slate-500 mb-3">فایل ZIP پشتیبان رادیس از کامپیوتر خود انتخاب کنید؛ ساختار، نسخه، تاریخ، حجم و سلامت آن بررسی می‌شود و فایل‌های مخرب یا دست‌کاری‌شده رد می‌شوند (حداکثر <span id="bk-max-up"></span>).</p>
+      <div class="flex flex-wrap gap-2 items-center">
+        <input type="file" id="bk-file" accept=".zip" class="text-sm border border-slate-300 rounded-lg px-3 py-2">
+        <button type="button" id="bk-upload" class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm"><i class="fas fa-upload ml-1"></i>بررسی و بارگذاری</button>
+      </div>
+      <div id="bk-upload-out" class="text-sm mt-3"></div>
+    </div>
+
+    <div class="bg-white rounded-xl shadow-sm p-5 mb-5">
+      <h3 class="font-bold text-slate-800 text-sm mb-3"><i class="fas fa-clock-rotate-left ml-1 text-indigo-600"></i>بکاپ خودکار و نگهداری</h3>
+      <div class="flex flex-wrap gap-3 items-end">
+        <div><label class="block text-xs text-slate-500 mb-1">زمان‌بندی</label>
+          <select id="bk-schedule" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            <option value="off">غیرفعال</option><option value="daily">روزانه</option><option value="weekly">هفتگی</option><option value="monthly">ماهانه</option>
+          </select></div>
+        <div><label class="block text-xs text-slate-500 mb-1">ساعت اجرا</label>
+          <input id="bk-hour" type="number" min="0" max="23" class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-20"></div>
+        <div><label class="block text-xs text-slate-500 mb-1">تعداد نگهداری</label>
+          <input id="bk-keep" type="number" min="3" max="100" class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-20"></div>
+        <button type="button" id="bk-save-schedule" class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm">ذخیره</button>
+        <span class="text-xs text-slate-400" id="bk-last-run"></span>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-xl shadow-sm p-5 mb-5">
+      <h3 class="font-bold text-slate-800 text-sm mb-3"><i class="fas fa-list ml-1 text-indigo-600"></i>نسخه‌های پشتیبان</h3>
+      <div id="bk-list" class="overflow-x-auto text-sm"><div class="text-center py-8"><span class="spinner"></span></div></div>
+    </div>
+
+    <div class="bg-white rounded-xl shadow-sm p-5">
+      <h3 class="font-bold text-slate-800 text-sm mb-3"><i class="fas fa-clipboard-list ml-1 text-indigo-600"></i>گزارش عملیات (۲۰ مورد اخیر)</h3>
+      <div id="bk-history" class="text-xs text-slate-500"></div>
+    </div>
+
+    <div id="bk-modal" class="fixed inset-0 bg-black/50 z-[200] hidden items-center justify-center p-4">
+      <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto p-5">
+        <h3 class="font-bold text-slate-800 mb-1" id="bk-modal-title"></h3>
+        <div id="bk-modal-body" class="text-sm text-slate-600"></div>
+        <div class="flex gap-2 justify-end mt-4">
+          <button type="button" id="bk-modal-cancel" class="border border-slate-300 rounded-lg px-4 py-2 text-sm">انصراف</button>
+          <button type="button" id="bk-modal-ok" class="btn-indigo text-white rounded-lg px-4 py-2 text-sm"></button>
+        </div>
+      </div>
     </div>
     <script>
       function esc(v) { return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
       function fmtSize(b) { return b > 1048576 ? (b/1048576).toFixed(1) + ' MB' : (b/1024).toFixed(0) + ' KB'; }
+      const KIND_FA = { manual: 'دستی', auto: 'خودکار', uploaded: 'آپلودی', 'pre-restore': 'اضطراری' };
+      const HEALTH_FA = { ok: ['سالم', 'bg-emerald-100 text-emerald-700'], legacy: ['فرمت قدیمی', 'bg-amber-100 text-amber-700'], invalid: ['خراب', 'bg-rose-100 text-rose-700'], unverified: ['—', 'bg-slate-100 text-slate-500'] };
+      let BK_ITEMS = [];
 
-      async function loadBackups() {
-        try {
-          const r = await axios.get('/api/admin/backups');
-          const items = r.data.data || [];
-          document.getElementById('backup-list').innerHTML = items.length
-            ? '<table class="w-full text-right"><thead><tr class="text-xs text-slate-400 border-b"><th class="py-2">فایل</th><th>حجم</th><th>تاریخ</th><th class="w-40">عملیات</th></tr></thead><tbody>' +
-              items.map(b => '<tr class="border-b border-slate-50">' +
-                '<td class="py-2" dir="ltr"><i class="fas fa-file-zipper text-amber-500 ml-1"></i>' + esc(b.name) + '</td>' +
-                '<td>' + fmtSize(b.size) + '</td>' +
-                '<td class="text-xs text-slate-400" dir="ltr">' + esc((b.created_at || '').replace('T', ' ').slice(0, 16)) + '</td>' +
-                '<td><button type="button" class="text-indigo-600 hover:underline text-xs ml-2" onclick="dlBackup(\\'' + esc(b.name) + '\\')"><i class="fas fa-download ml-1"></i>دانلود</button>' +
-                '<button type="button" class="text-rose-600 hover:underline text-xs" onclick="delBackup(\\'' + esc(b.name) + '\\')"><i class="fas fa-trash ml-1"></i>حذف</button></td>' +
-              '</tr>').join('') + '</tbody></table>'
-            : '<p class="text-sm text-slate-400 py-6 text-center">هنوز پشتیبانی ساخته نشده است.</p>';
-        } catch (e) { toast(e.response?.data?.message || 'خطا', 'error'); }
+      function modal(title, bodyHtml, okLabel, onOk) {
+        const m = document.getElementById('bk-modal');
+        document.getElementById('bk-modal-title').innerHTML = title;
+        document.getElementById('bk-modal-body').innerHTML = bodyHtml;
+        const ok = document.getElementById('bk-modal-ok');
+        ok.innerHTML = okLabel;
+        ok.onclick = function () { closeModal(); onOk(); };
+        m.classList.remove('hidden'); m.classList.add('flex');
+      }
+      function closeModal() { const m = document.getElementById('bk-modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
+      document.getElementById('bk-modal-cancel').onclick = closeModal;
+
+      async function pollJob(id, out) {
+        for (let i = 0; i < 240; i++) {
+          await new Promise(function (r) { setTimeout(r, 2000); });
+          const r = await axios.get('/api/admin/backups/job/' + id);
+          const j = r.data.data;
+          if (j.status === 'done') return j.result;
+          if (j.status === 'failed') { const msg = (j.result && j.result.error) ? j.result.error : (typeof j.result === 'string' ? j.result : 'وظیفه ناموفق بود'); throw new Error(msg); }
+          if (out) out.innerHTML = '<span class="spinner"></span> در حال اجرا… (' + j.status + ')';
+        }
+        throw new Error('زمان انتظار به پایان رسید');
       }
 
-      window.delBackup = function (name) {
-        confirmDialog('پشتیبان «' + name + '» برای همیشه حذف شود؟', async () => {
-          try { await axios.delete('/api/admin/backups/' + encodeURIComponent(name)); toast('حذف شد', 'success'); loadBackups(); }
-          catch (e) { toast(e.response?.data?.message || 'خطا', 'error'); }
-        });
-      };
+      function renderList() {
+        const el = document.getElementById('bk-list');
+        el.innerHTML = BK_ITEMS.length
+          ? '<table class="w-full text-right"><thead><tr class="text-xs text-slate-400 border-b"><th class="py-2">فایل</th><th>نوع</th><th>بخش‌ها</th><th>حجم</th><th>تاریخ و ساعت</th><th>سلامت</th><th class="w-64">عملیات</th></tr></thead><tbody>' +
+            BK_ITEMS.map(function (b) {
+              const h = HEALTH_FA[b.health] || HEALTH_FA.unverified;
+              const secs = (b.sections || []).map(function (s) { return { database: 'دیتابیس', uploads: 'فایل‌ها', files: 'کد' }[s] || s; }).join('، ');
+              return '<tr class="border-b border-slate-50">' +
+                '<td class="py-2" dir="ltr"><i class="fas fa-file-zipper text-amber-500 ml-1"></i>' + esc(b.name) + '</td>' +
+                '<td><span class="text-xs bg-slate-100 rounded px-1.5 py-0.5">' + esc(KIND_FA[b.kind] || b.kind) + '</span></td>' +
+                '<td class="text-xs text-slate-500">' + esc(secs) + (b.tables_total != null ? '<span class="block text-slate-400">' + b.tables_total + ' ردیف</span>' : '') + '</td>' +
+                '<td>' + fmtSize(b.size) + '</td>' +
+                '<td class="text-xs text-slate-400" dir="ltr">' + esc((b.created_at || '').replace('T', ' ').slice(0, 16)) + '</td>' +
+                '<td><span class="text-xs rounded px-1.5 py-0.5 ' + h[1] + '">' + h[0] + '</span></td>' +
+                '<td>' +
+                '<button type="button" class="text-indigo-600 hover:underline text-xs ml-1" onclick="bkDl(\\'' + esc(b.name) + '\\')"><i class="fas fa-download ml-1"></i>دانلود</button>' +
+                '<button type="button" class="text-sky-600 hover:underline text-xs ml-1" onclick="bkVerify(\\'' + esc(b.name) + '\\')"><i class="fas fa-shield-check ml-1"></i>بررسی</button>' +
+                '<button type="button" class="text-emerald-600 hover:underline text-xs ml-1" onclick="bkRestore(\\'' + esc(b.name) + '\\')"><i class="fas fa-rotate-left ml-1"></i>بازیابی</button>' +
+                '<button type="button" class="text-rose-600 hover:underline text-xs" onclick="bkDel(\\'' + esc(b.name) + '\\')"><i class="fas fa-trash ml-1"></i>حذف</button>' +
+                '</td></tr>';
+            }).join('') + '</tbody></table>'
+          : '<p class="text-sm text-slate-400 py-6 text-center">هنوز پشتیبانی ساخته نشده است.</p>';
+      }
 
-      window.dlBackup = async function (name) {
+      function renderHistory(entries) {
+        const el = document.getElementById('bk-history');
+        el.innerHTML = (entries || []).length
+          ? '<ul class="space-y-1">' + entries.map(function (h) {
+              return '<li dir="ltr" class="font-mono text-[11px]">' + esc((h.ts || '').replace('T', ' ').slice(0, 19)) + ' — ' + esc(h.action) + ' ' + esc(h.name || '') + ' ' + (h.ok === false ? '<span class="text-rose-600">ناموفق: ' + esc(h.error || '') + '</span>' : '<span class="text-emerald-600">موفق</span>') + ' — ' + esc(h.user || '') + '</li>';
+            }).join('') + '</ul>'
+          : 'عملیاتی ثبت نشده است.';
+      }
+
+      function renderSchedule(s) {
+        document.getElementById('bk-schedule').value = s.schedule || 'off';
+        document.getElementById('bk-hour').value = s.hour != null ? s.hour : 3;
+        document.getElementById('bk-keep').value = s.keep_count || 10;
+        document.getElementById('bk-max-up').textContent = 'حداکثر ' + (s.max_upload_mb || 300) + 'MB';
+        document.getElementById('bk-last-run').textContent = s.last_run ? ('آخرین اجرای خودکار: ' + String(s.last_run).replace('T', ' ').slice(0, 16)) : 'اجرای خودکار هنوز ثبت نشده';
+      }
+
+      async function loadAll() {
+        try {
+          const r = await axios.get('/api/admin/backups');
+          const d = r.data.data || {};
+          BK_ITEMS = d.items || [];
+          renderList(); renderSchedule(d.schedule || {}); renderHistory(d.history || []);
+          const bad = BK_ITEMS.filter(function (b) { return b.health === 'invalid'; }).length;
+          document.getElementById('bk-health-summary').textContent = BK_ITEMS.length ? (BK_ITEMS.length + ' نسخه' + (bad ? ' — ' + bad + ' نسخه خراب!' : ' — همه سالم')) : '';
+        } catch (e) { toast(e.response?.data?.message || 'خطا در دریافت فهرست', 'error'); }
+      }
+
+      window.bkDl = async function (name) {
         try {
           toast('در حال آماده‌سازی دانلود…', 'info');
           const r = await axios.get('/api/admin/backups/' + encodeURIComponent(name) + '/download', { responseType: 'blob' });
@@ -3331,30 +3569,128 @@ export function adminBackupPage() {
           const a = document.createElement('a');
           a.href = url; a.download = name;
           document.body.appendChild(a); a.click(); a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
-          toast('دانلود شروع شد', 'success');
+          setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
         } catch (e) { toast(e.response?.data?.message || 'خطا در دانلود', 'error'); }
       };
 
+      window.bkVerify = async function (name) {
+        try {
+          const r = await axios.post('/api/admin/backups/' + encodeURIComponent(name) + '/verify');
+          const v = r.data.data;
+          const c = v.checks || {};
+          modal('بررسی سلامت «' + esc(name) + '»',
+            '<ul class="text-xs space-y-1 mt-2">' +
+            '<li>ساختار ZIP: ' + (c.zip_ok ? '<b class="text-emerald-600">سالم</b>' : '<b class="text-rose-600">خراب</b>') + '</li>' +
+            '<li>manifest نسخه: ' + esc(v.version) + '</li>' +
+            '<li>تعداد فایل داخل آرشیو: ' + esc(c.entries) + '</li>' +
+            '<li>database.sql: ' + (c.has_database ? 'موجود' : 'ندارد') + '</li>' +
+            '<li>چک‌سام SHA-256: ' + (c.checksum_ok === null ? 'ندارد (فرمت قدیمی)' : (c.checksum_ok ? '<b class="text-emerald-600">تأیید شد</b>' : '<b class="text-rose-600">مغایرت — فایل دست‌کاری شده</b>')) + '</li>' +
+            '<li>امنیت نام فایل‌ها (ZIP Slip): ' + (c.entries_safe ? '<b class="text-emerald-600">بدون خطر</b>' : '<b class="text-rose-600">نامعتبر</b>') + '</li>' +
+            (v.issues && v.issues.length ? '<li class="text-rose-600 mt-2">مشکلات: ' + v.issues.map(esc).join(' | ') + '</li>' : '') +
+            '</ul>', 'بستن', function () { });
+          loadAll();
+        } catch (e) { toast(e.response?.data?.message || 'خطا در بررسی', 'error'); }
+      };
+
+      window.bkRestore = async function (name) {
+        let p;
+        try {
+          const r = await axios.post('/api/admin/backups/' + encodeURIComponent(name) + '/restore', { confirm: false });
+          p = r.data.data;
+        } catch (e) { toast(e.response?.data?.message || 'پشتیبان قابل بازیابی نیست', 'error'); return; }
+        const rows = (p.tables || []).map(function (t) {
+          return '<tr class="border-b border-slate-100"><td class="py-1">' + esc(t.table) + '</td><td>' + t.backup_rows + ' ردیف</td><td>' + (t.current_rows == null ? '—' : t.current_rows + ' ردیف') + '</td></tr>';
+        }).join('');
+        const warn = (p.warnings || []).map(function (w) { return '<li class="text-amber-700">⚠ ' + esc(w) + '</li>'; }).join('');
+        modal('بازیابی «' + esc(name) + '»',
+          '<p class="mb-2">جدول‌هایی که جایگزین می‌شوند (ردیف پشتیبان / وضعیت فعلی):</p>' +
+          '<div class="max-h-48 overflow-y-auto border rounded-lg"><table class="w-full text-right text-xs"><thead><tr class="text-slate-400 border-b"><th class="py-1">جدول</th><th>در پشتیبان</th><th>الان</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+          '<ul class="text-xs mt-3 space-y-1">' + warn + '</ul>',
+          'تأیید و بازیابی', async function () {
+            const out = document.getElementById('bk-out');
+            try {
+              out.innerHTML = '<span class="spinner"></span> بازیابی در صف اجرا قرار گرفت…';
+              const r2 = await axios.post('/api/admin/backups/' + encodeURIComponent(name) + '/restore', { confirm: true });
+              const res = await pollJob(r2.data.data.job_id, out);
+              out.innerHTML = '<span class="text-emerald-600"><i class="fas fa-circle-check ml-1"></i>بازیابی کامل شد — بکاپ اضطراری قبل از بازیابی: <b dir="ltr">' + esc(res.emergency_backup) + '</b></span>';
+              toast('بازیابی با موفقیت انجام شد', 'success');
+              loadAll();
+            } catch (e) {
+              out.innerHTML = '<span class="text-rose-600"><i class="fas fa-circle-xmark ml-1"></i>' + esc(e.message || 'بازیابی ناموفق بود') + '</span>';
+              toast('بازیابی ناموفق بود — دیتابیس دست‌نخورده ماند', 'error');
+              loadAll();
+            }
+          });
+      };
+
+      window.bkDel = function (name) {
+        confirmDialog('پشتیبان «' + name + '» برای همیشه حذف شود؟', async function () {
+          try { await axios.delete('/api/admin/backups/' + encodeURIComponent(name)); toast('حذف شد', 'success'); loadAll(); }
+          catch (e) { toast(e.response?.data?.message || 'خطا', 'error'); }
+        });
+      };
+
       document.addEventListener('DOMContentLoaded', function () {
-        loadBackups();
-        document.getElementById('backup-create').addEventListener('click', async function () {
-          const btn = this;
-          const out = document.getElementById('backup-out');
+        loadAll();
+        document.getElementById('bk-create').addEventListener('click', async function () {
+          const btn = this; const out = document.getElementById('bk-out');
+          const sections = [];
+          if (document.getElementById('bk-sec-database').checked) sections.push('database');
+          if (document.getElementById('bk-sec-uploads').checked) sections.push('uploads');
+          if (document.getElementById('bk-sec-files').checked) sections.push('files');
+          if (!sections.length) { toast('حداقل یک بخش را انتخاب کنید', 'error'); return; }
           btn.disabled = true;
-          out.innerHTML = '<span class="spinner"></span> در حال ساخت پشتیبان (چند لحظه طول می‌کشد)...';
+          out.innerHTML = '<span class="spinner"></span> ساخت پشتیبان در صف اجرا…';
           try {
-            const r = await axios.post('/api/admin/backups', {}, { timeout: 180000 });
-            out.innerHTML = '<span class="text-emerald-600"><i class="fas fa-circle-check ml-1"></i>' + (r.data.message || 'انجام شد') + ' — حجم: ' + fmtSize(r.data.data.size) + '</span>';
+            const r = await axios.post('/api/admin/backups', { sections: sections, label: document.getElementById('bk-label').value || '' });
+            const res = await pollJob(r.data.data.job_id, out);
+            out.innerHTML = '<span class="text-emerald-600"><i class="fas fa-circle-check ml-1"></i>پشتیبان <b dir="ltr">' + esc(res.name) + '</b> ساخته شد — حجم ' + fmtSize(res.size) + '، ' + res.files + ' فایل، ' + (res.duration_ms / 1000).toFixed(1) + ' ثانیه</span>';
             toast('پشتیبان ساخته شد', 'success');
-            loadBackups();
+            loadAll();
+          } catch (e) { out.innerHTML = '<span class="text-rose-600">' + esc(e.message || 'خطا در ساخت پشتیبان') + '</span>'; }
+          btn.disabled = false;
+        });
+
+        document.getElementById('bk-upload').addEventListener('click', async function () {
+          const btn = this; const out = document.getElementById('bk-upload-out');
+          const f = document.getElementById('bk-file').files[0];
+          if (!f) { toast('ابتدا فایل را انتخاب کنید', 'error'); return; }
+          btn.disabled = true;
+          out.innerHTML = '<span class="spinner"></span> در حال بررسی و بارگذاری…';
+          const fd = new FormData();
+          fd.append('file', f);
+          try {
+            const r = await axios.post('/api/admin/backups/upload', fd, { timeout: 600000 });
+            const d = r.data.data;
+            const m = d.meta || {};
+            out.innerHTML = '<div class="text-emerald-700 border border-emerald-200 bg-emerald-50 rounded-lg p-3 text-xs leading-6">' +
+              '<b><i class="fas fa-circle-check ml-1"></i>پشتیبان معتبر و ذخیره شد: </b><span dir="ltr">' + esc(d.name) + '</span> — حجم ' + fmtSize(d.size) +
+              '<br>نسخه manifest: ' + esc(m.version) + ' — تاریخ بکاپ: <span dir="ltr">' + esc((m.created_at || '').replace('T', ' ').slice(0, 16)) + '</span>' +
+              '<br>بخش‌های قابل بازیابی: ' + esc((m.sections || []).join('، ')) +
+              (m.tables ? '<br>ردیف‌های ذخیره‌شده: ' + Object.values(m.tables).reduce(function (s, n) { return s + Number(n || 0); }, 0) : '') +
+              '<br>چک‌سام: ' + (d.checks && d.checks.checksum_ok ? 'تأیید شد' : 'فرمت قدیمی') + '</div>';
+            toast('پشتیبان بارگذاری شد', 'success');
+            loadAll();
           } catch (e) {
-            out.innerHTML = '<span class="text-rose-600">' + esc(e.response?.data?.message || 'خطا در ساخت پشتیبان') + '</span>';
+            const issues = (e.response?.data?.data?.issues || [e.response?.data?.message || 'خطا در بارگذاری']);
+            out.innerHTML = '<div class="text-rose-700 border border-rose-200 bg-rose-50 rounded-lg p-3 text-xs"><b>فایل رد شد:</b><ul>' + issues.map(function (i) { return '<li>• ' + esc(i) + '</li>'; }).join('') + '</ul></div>';
           }
           btn.disabled = false;
+        });
+
+        document.getElementById('bk-save-schedule').addEventListener('click', async function () {
+          try {
+            const r = await axios.put('/api/admin/backups/schedule', {
+              schedule: document.getElementById('bk-schedule').value,
+              hour: document.getElementById('bk-hour').value,
+              keep_count: document.getElementById('bk-keep').value
+            });
+            renderSchedule(r.data.data || {});
+            toast('زمان‌بندی ذخیره شد', 'success');
+          } catch (e) { toast(e.response?.data?.message || 'خطا در ذخیره زمان‌بندی', 'error'); }
         });
       });
     </script>
   `;
-    return adminLayout({ title: 'پشتیبان‌گیری', currentPath: '/admin/backup' }, content);
+    return adminLayout({ title: 'پشتیبان‌گیری و بازیابی', currentPath: '/admin/backup' }, content);
 }

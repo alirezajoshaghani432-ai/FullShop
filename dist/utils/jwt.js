@@ -17,3 +17,15 @@ export function verifyToken(token) {
         return null;
     }
 }
+
+// توکن کوتاه‌عمر چالش 2FA (۵ دقیقه) — فقط برای گام دوم ورود مدیران
+export function signChallengeToken(payload) {
+    return jwt.sign({ ...payload, purpose: '2fa_challenge' }, JWT_SECRET, { expiresIn: '5m' });
+}
+export function verifyChallengeToken(token) {
+    try {
+        const p = jwt.verify(token, JWT_SECRET);
+        return p && p.purpose === '2fa_challenge' ? p : null;
+    }
+    catch { return null; }
+}

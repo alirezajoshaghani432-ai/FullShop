@@ -24,7 +24,7 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 const __PROJ_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 import db from '../db/index.js';
-import { adminRequired } from '../middleware/auth.js';
+import { adminRequired, requirePerm } from '../middleware/auth.js';
 import { logActivity, friendlyDbError, resolveSiteBaseUrl, requestOriginFromHono } from '../utils/helpers.js';
 import { generateVariantsFor } from '../utils/imggen.js';
 import { saveUploadedImageHybrid } from '../utils/torob.js';
@@ -197,7 +197,7 @@ function absUrl(base, u) {
     if (/^https?:\/\//i.test(s)) return s;
     return base + (s.startsWith('/') ? s : '/' + s);
 }
-io.get('/export', adminRequired, (c) => {
+io.get('/export', requirePerm('products.import_export'), (c) => {
     const format = (c.req.query('format') || 'json').toLowerCase();
     const base = resolveSiteBaseUrl(null, requestOriginFromHono(c));
     const paths = categoryPathMap();
@@ -294,7 +294,7 @@ async function downloadImage(url) {
 
 // ---------------------------------------------------------------- import
 const MAX_ROWS = 300;
-io.post('/import', adminRequired, async (c) => {
+io.post('/import', requirePerm('products.import_export'), async (c) => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => null);
     if (!body || !Array.isArray(body.rows))
