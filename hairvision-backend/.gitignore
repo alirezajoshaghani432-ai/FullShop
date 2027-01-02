@@ -1,0 +1,6 @@
+*.db
+__pycache__/
+.storage_test/
+.pytest_cache/
+.env
+storage/

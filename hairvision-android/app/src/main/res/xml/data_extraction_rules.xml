@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Privacy: face scans and generated images are app-private; excluded from device
+     transfer/backup until the explicit consent flow ships (Phase 5). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="scans/" />
+        <exclude domain="file" path="generations/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="scans/" />
+        <exclude domain="file" path="generations/" />
+    </device-transfer>
+</data-extraction-rules>

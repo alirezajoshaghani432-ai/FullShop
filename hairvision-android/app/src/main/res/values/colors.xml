@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_primary">#6941C6</color>
+    <color name="brand_on_primary">#FFFFFF</color>
+    <color name="splash_background">#F8F7FC</color>
+</resources>

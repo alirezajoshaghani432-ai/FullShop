@@ -1,0 +1,16 @@
+*.iml
+.gradle
+/local.properties
+.idea
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+# Never commit signing material
+*.jks
+*.keystore
+keystore.properties
+# Never commit environment secrets
+local.properties
+secrets.properties

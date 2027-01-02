@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HairVision — mobile responsive harness</title>
+<style>
+  :root { --bg:#111318; --panel:#1b1e26; --line:#2c3140; --txt:#e7e9f0; --mut:#8b93a7; --acc:#8b3dff; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 system-ui,sans-serif; }
+  header { position:sticky; top:0; z-index:9; display:flex; gap:8px; align-items:center; flex-wrap:wrap;
+    padding:10px 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header b { font-size:13px; letter-spacing:.4px; }
+  button { font:600 12px/1 system-ui; padding:8px 12px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--line); background:#262b38; color:var(--txt); }
+  button.on { background:var(--acc); border-color:var(--acc); color:#fff; }
+  #status { margin-left:auto; font-size:12px; color:var(--mut); }
+  #status.bad { color:#ff7b7b; font-weight:700; }
+  #status.ok { color:#5fe08a; font-weight:700; }
+  .stage { display:flex; justify-content:center; padding:18px; }
+  .frameWrap { position:relative; flex:none; border:1px solid var(--line); border-radius:22px; overflow:hidden;
+    box-shadow:0 18px 50px rgba(0,0,0,.5); background:#fff; transition:width .2s, height .2s; }
+  .frameWrap::before { content:attr(data-label); position:absolute; top:-24px; left:0; font-size:11px; color:var(--mut); }
+  iframe { display:block; border:0; width:100%; height:100%; }
+  #log { max-height:34vh; overflow:auto; margin:0; padding:10px 14px; background:#0c0e12;
+    border-top:1px solid var(--line); font:12px/1.6 ui-monospace,Consolas,monospace; color:#9fb0c8; white-space:pre-wrap; }
+  #log .e { color:#ff8080; font-weight:700 }
+  #log .w { color:#ffc46b }
+  #log .g { color:#6ee7a0 }
+</style>
+</head>
+<body>
+<header>
+  <b> HairVision · responsive harness</b>
+  <button data-w="360" data-h="740">360 small</button>
+  <button data-w="390" data-h="844" class="on">390 iPhone</button>
+  <button data-w="414" data-h="896">414 plus</button>
+  <button data-w="768" data-h="1024">768 tablet</button>
+  <button data-w="1024" data-h="768">1024</button>
+  <button data-w="1440" data-h="900">1440 desktop</button>
+  <button id="run">▶ run audit</button>
+  <span id="status">idle</span>
+</header>
+
+<div class="stage">
+  <div class="frameWrap" id="wrap" data-label="390 × 844" style="width:390px;height:844px">
+<iframe id="f" src="../app.html"></iframe>  </div>
+</div>
+
+<pre id="log"></pre>
+
+<script>
+const $ = s => document.querySelector(s);
+const TARGET = new URLSearchParams(location.search).get('t') || 'app.html';
+const isAdmin = TARGET.includes('admin');
+if (TARGET !== 'app.html') $('#f').src = '../' + TARGET;
+const log = (m, c) => { const l = $('#log'); l.insertAdjacentHTML('beforeend',
+  `<span class="${c||''}">${String(m).replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]))}</span>\n`); l.scrollTop = l.scrollHeight; };
+
+document.querySelectorAll('header button[data-w]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('header button[data-w]').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  const w = +b.dataset.w, h = +b.dataset.h;
+  const wrap = $('#wrap');
+  wrap.style.width = w + 'px'; wrap.style.height = h + 'px';
+  wrap.dataset.label = w + ' × ' + h;
+  setTimeout(() => runAudit(), 500);
+});
+
+// capture console errors from the child frame
+window.addEventListener('message', e => {
+  if (e.data && e.data.__hv) log(`[${e.data.level}] ${e.data.text}`, e.data.level === 'error' ? 'e' : e.data.level === 'warning' ? 'w' : '');
+});
+
+const ROUTES = ['home','about','how-it-works','gallery','pricing','faq','contact','scanner',
+  'booking','privacy','terms','login','register','forgot','nope-404'];
+
+async function audit() {
+  const f = $('#f'), w = $('#wrap');
+  const win = f.contentWindow, doc = f.contentDocument;
+  const out = { overflow: [], wide: [], tap: [], text: [], errors: [] };
+  const vw = doc.documentElement.clientWidth;
+
+  // 1) horizontal overflow
+  const sw = doc.documentElement.scrollWidth;
+  if (sw > vw + 1) {
+    out.overflow.push(`scrollWidth ${sw} > clientWidth ${vw} (+${sw - vw})`);
+    [...doc.querySelectorAll('*')].forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width && (r.right > vw + 1 || r.left < -1)) {
+        const key = el.tagName + '.' + String(el.className || '').slice(0, 40);
+        if (!out.wide.includes(key)) out.wide.push(key + ` [L${Math.round(r.left)} R${Math.round(r.right)}]`);
+      }
+    });
+    out.wide = out.wide.slice(0, 8);
+  }
+
+  // 2) tap targets: ≥34px for links/buttons, ≥24px (WCAG 2.5.8 AA) for form controls
+  [...doc.querySelectorAll('a,button,select,input[type=checkbox],input[type=radio],.btn,.iconbtn,.chip')].forEach(el => {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return;
+    const isCtl = el.tagName === 'INPUT' || el.tagName === 'SELECT';
+    // touch viewports need 34px+; desktop mouse input only needs WCAG AA 24px
+    const min = isCtl ? 24 : (document.getElementById('wrap').offsetWidth <= 1000 ? 34 : 24);
+    if (r.height < min || r.width < min) {
+      const k = (el.tagName + '.' + String(el.className || '').slice(0, 30) + ` ${Math.round(r.width)}x${Math.round(r.height)}`);
+      if (!out.tap.includes(k)) out.tap.push(k);
+    }
+  });
+  out.tap = out.tap.slice(0, 8);
+
+  // 3) raw/untranslated text leaking
+  const txt = (doc.body.innerText || '');
+  const bad = txt.match(/misc\.[a-z.]+|undefined|\[object Object\]|NaN(?![a-z])/g);
+  if (bad) out.text = [...new Set(bad)].slice(0, 8);
+
+  // 4) font too small on mobile
+  const tiny = [...doc.querySelectorAll('#view p, #view span, #view td, #view label, #view a')]
+    .filter(el => { const fs = parseFloat(f.contentWindow.getComputedStyle(el).fontSize); return fs > 0 && fs < 11 && el.innerText.trim().length > 12; })
+    .slice(0, 5).map(el => el.tagName + '.' + String(el.className).slice(0, 24) + ' ' +
+      f.contentWindow.getComputedStyle(el).fontSize);
+  out.tinyFont = tiny;
+
+  return out;
+}
+
+async function runAudit() {
+  const st = $('#status'); st.className = ''; st.textContent = 'running…';
+  const f = $('#f');
+  // reload child so console capture starts clean
+  f.contentWindow.location.reload();
+  await new Promise(r => setTimeout(r, 1400));
+
+  let all = {};
+  const visit = async (hash) => {
+    const win = f.contentWindow;
+    win.location.hash = hash;
+    await new Promise(r => setTimeout(r, 420));
+    const res = await audit();
+    const probs = [];
+    if (res.overflow.length) probs.push('OVERFLOW: ' + res.overflow.join(' | ') + ' :: ' + res.wide.join(' , '));
+    if (res.tap.length) probs.push('TAP: ' + res.tap.join(' , '));
+    if (res.text.length) probs.push('TEXT: ' + res.text.join(' , '));
+    if (res.tinyFont.length) probs.push('FONT: ' + res.tinyFont.join(' , '));
+    all[hash] = probs;
+    log(probs.length ? `✗ ${hash}\n    ` + probs.join('\n    ') : `✓ ${hash}`, probs.length ? 'e' : 'g');
+  };
+
+  log('── public pages @ ' + $('#wrap').dataset.label + ' ──');
+  if (isAdmin) {
+    // admin console: login first, then walk the sidebar sections
+    const d = f.contentDocument;
+    await new Promise(r => setTimeout(r, 600));
+    const em = d.getElementById('lgEmail');
+    const pw = d.getElementById('lgPass');
+    if (em && pw) {
+      em.value = 'admin@hairvision.ai'; pw.value = 'Admin@1234';
+      const btn = d.getElementById('lgGo');
+      if (btn) btn.click();
+      await new Promise(r => setTimeout(r, 1600));
+      log('── admin console ──');
+    }
+    const links = [...d.querySelectorAll('.nav-item[data-page]')]
+      .map(b => "go('" + b.dataset.page + "')");
+    const seen = new Set();
+    for (const l of links.slice(0, 24)) {
+      const key = String(l).replace(/[^a-z0-9/]/gi, '');
+      if (!key || seen.has(key)) continue; seen.add(key);
+      try {
+        if (String(l).startsWith('#')) await visit(l);
+        else { f.contentWindow.eval(l); await new Promise(r => setTimeout(r, 420)); const res = await audit();
+          const probs = [];
+          if (res.overflow.length) probs.push('OVERFLOW: ' + res.overflow.join(' | ') + ' :: ' + res.wide.join(' , '));
+          if (res.tap.length) probs.push('TAP: ' + res.tap.join(' , '));
+          if (res.text.length) probs.push('TEXT: ' + res.text.join(' , '));
+          all[l] = probs;
+          log(probs.length ? `✗ ${l}\n    ` + probs.join('\n    ') : `✓ ${l}`, probs.length ? 'e' : 'g');
+        }
+      } catch (e) { log('skip ' + l + ' (' + e.message + ')', 'w'); }
+    }
+    const n2 = Object.values(all).filter(v => v.length).length;
+    st.textContent = n2 ? `${n2} view(s) with issues` : 'all clean ✓';
+    st.className = n2 ? 'bad' : 'ok';
+    window.__auditResult = all;
+    return all;
+  }
+  for (const r of ROUTES) await visit('#/' + r);
+
+  // login → customer dash
+  try {
+    const win = f.contentWindow;
+    win.location.hash = '#/login';
+    await new Promise(r => setTimeout(r, 500));
+    const d = f.contentDocument;
+    if (d.getElementById('lEmail')) {
+      d.getElementById('lEmail').value = 'user@hairvision.ai';
+      d.getElementById('lPass').value = 'User@1234';
+      d.getElementById('lBtn').click();
+      await new Promise(r => setTimeout(r, 1300));
+      log('── customer dash ──');
+      for (const p of ['overview','profile','analysis','recs','tryons','favorites','appointments','mybarber','subscription','notifications','privacy','settings'])
+        await visit('#/dash/' + p);
+    } else log('login form not found — skipped dash audit', 'w');
+  } catch (e) { log('dash audit error: ' + e.message, 'e'); }
+
+  const n = Object.values(all).filter(v => v.length).length;
+  st.textContent = n ? `${n} page(s) with issues` : 'all clean ✓';
+  st.className = n ? 'bad' : 'ok';
+  window.__auditResult = all;
+  return all;
+}
+
+$('#run').onclick = runAudit;
+</script>
+</body>
+</html>

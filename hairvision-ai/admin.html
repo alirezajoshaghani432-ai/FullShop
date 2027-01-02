@@ -1,0 +1,1760 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>HairVision Admin — مرکز کنترل</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%238b3dff'/%3E%3Cpath d='M14 40l8-14 6 9 5-16 7 21 4-8h8' stroke='%23fff' stroke-width='4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+/* ================= HairVision Admin — design system ================= */
+:root{
+  --bg:#f4f5f8; --bg2:#eceef3; --surface:#ffffff; --surface2:#f8f9fc;
+  --text:#161a22; --muted:#6b7280; --border:#e5e8ef; --border2:#d3d7e2;
+  --accent:#8b3dff; --accent2:#00c4cc; --accent-soft:rgba(139,61,255,.10);
+  --ok:#0f9d58; --ok-soft:rgba(15,157,88,.11); --warn:#d97706; --warn-soft:rgba(217,119,6,.12);
+  --err:#dc2626; --err-soft:rgba(220,38,38,.10); --info:#0284c7; --info-soft:rgba(2,132,199,.10);
+  --violet:#7d2ae8; --violet-soft:rgba(125,42,232,.10);
+  --shadow:0 1px 2px rgba(23,26,34,.05),0 8px 24px rgba(23,26,34,.06);
+  --shadow-lg:0 10px 40px rgba(23,26,34,.18);
+  --r-sm:9px; --r-md:13px; --r-lg:18px; --r-xl:24px;
+  --topbar-h:58px; --side-w:252px;
+  --font:'Vazirmatn',system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;
+  --mono:ui-monospace,'Cascadia Code','SF Mono',Consolas,monospace;
+}
+[data-theme="dark"]{
+  --bg:#12141a; --bg2:#0e1015; --surface:#1a1d26; --surface2:#20242f;
+  --text:#edeff4; --muted:#9aa1b0; --border:#2a2f3b; --border2:#3b4250;
+  --accent:#a78bfa; --accent2:#22d3ee; --accent-soft:rgba(167,139,250,.14);
+  --ok:#4ade80; --ok-soft:rgba(74,222,128,.13); --warn:#fbbf24; --warn-soft:rgba(251,191,36,.13);
+  --err:#f87171; --err-soft:rgba(248,113,113,.13); --info:#38bdf8; --info-soft:rgba(56,189,248,.13);
+  --violet:#a78bfa; --violet-soft:rgba(167,139,250,.13);
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.25);
+  --shadow-lg:0 14px 50px rgba(0,0,0,.5);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{font-size:15px}
+body{font-family:var(--font);background:var(--bg);color:var(--text);line-height:1.65;min-height:100vh;transition:background .25s,color .25s}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:var(--border2);border-radius:9px}::-webkit-scrollbar-track{background:transparent}
+h1,h2,h3,h4{font-weight:800;line-height:1.35}
+a{color:var(--accent);text-decoration:none}
+button{font-family:inherit}
+svg.ic{width:19px;height:19px;flex:none}
+.mono{font-family:var(--mono);font-size:.86em;direction:ltr;unicode-bidi:embed}
+
+/* ---------- login ---------- */
+#loginScreen{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(145deg,#7d2ae8 0%,#8b3dff 45%,#00c4cc 130%);z-index:50;padding:20px}
+#loginScreen .orb{position:absolute;width:560px;height:560px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.22),transparent 65%);top:-160px;inset-inline-start:-120px}
+#loginScreen .orb.two{top:auto;bottom:-180px;inset-inline-start:auto;inset-inline-end:-140px;background:radial-gradient(circle,rgba(0,196,204,.30),transparent 65%)}
+.login-card{position:relative;width:min(420px,100%);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-xl);padding:34px 30px;box-shadow:var(--shadow-lg)}
+.login-card .brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.login-card .logo{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#8b3dff,#00c4cc);display:grid;place-items:center;color:#fff;font-size:21px}
+.login-card h1{font-size:1.25rem}
+.login-card p.sub{color:var(--muted);font-size:.86rem;margin-bottom:20px}
+#loginErr{display:none;margin-top:12px}
+.login-note{margin-top:16px;padding:10px 14px;background:var(--surface2);border:1px dashed var(--border2);border-radius:var(--r-sm);font-size:.8rem;color:var(--muted)}
+.login-warn{display:none;margin-bottom:14px;padding:11px 14px;background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent);border-radius:var(--r-sm);font-size:.84rem}
+
+/* ---------- shell ---------- */
+#shell{display:none;grid-template-columns:var(--side-w) minmax(0,1fr);min-height:100vh}
+#shell.open{display:grid}
+#shell > *{min-width:0}
+.sidebar{background:var(--surface);border-inline-end:1px solid var(--border);padding:16px 12px;position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+.side-brand{display:flex;align-items:center;gap:11px;padding:6px 10px 16px}
+.side-brand .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#8b3dff,#00c4cc);display:grid;place-items:center;color:#fff}
+.side-brand b{font-size:1.02rem}
+.side-brand small{display:block;color:var(--muted);font-weight:600;font-size:.68rem}
+.nav-sec{font-size:.68rem;font-weight:800;color:var(--muted);letter-spacing:.06em;padding:14px 10px 4px;text-transform:uppercase}
+.nav-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;color:var(--muted);font-weight:600;font-size:.9rem;cursor:pointer;border:none;background:none;width:100%;text-align:start;transition:background .15s,color .15s}
+.nav-item:hover{background:var(--surface2);color:var(--text)}
+.nav-item.active{background:var(--accent-soft);color:var(--accent)}
+.nav-item .n-count{margin-inline-start:auto;font-size:.7rem;background:var(--surface2);border:1px solid var(--border);padding:1px 7px;border-radius:99px;color:var(--muted)}
+.nav-item.active .n-count{background:transparent;border-color:color-mix(in srgb,var(--accent) 30%,transparent);color:var(--accent)}
+.side-user{margin-top:auto;padding:12px 10px;border-top:1px solid var(--border);display:flex;align-items:center;gap:10px}
+.avatar-sm{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#8b3dff,#00c4cc);color:#fff;display:grid;place-items:center;font-weight:800;font-size:.8rem;flex:none}
+.side-user .su-n{font-weight:700;font-size:.85rem;line-height:1.2}
+.side-user .su-r{color:var(--muted);font-size:.7rem;font-weight:600}
+.topbar{position:sticky;top:0;z-index:20;height:var(--topbar-h);background:color-mix(in srgb,var(--surface) 86%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 20px}
+.topbar h1{font-size:1.02rem;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iconbtn{width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--muted);display:grid;place-items:center;cursor:pointer;transition:.15s;flex:none}
+.iconbtn:hover{color:var(--text);border-color:var(--border2)}
+.iconbtn[aria-pressed="true"]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent);background:var(--accent-soft)}
+#menuBtn{display:none}
+.notice-bar{background:var(--warn-soft);color:var(--text);border-bottom:1px solid color-mix(in srgb,var(--warn) 30%,transparent);padding:7px 20px;font-size:.82rem;font-weight:600;display:none;align-items:center;gap:8px}
+.main{padding:22px;max-width:1440px;width:100%}
+
+/* ---------- primitives ---------- */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:18px;box-shadow:var(--shadow)}
+.card-flat{box-shadow:none;background:var(--surface2)}
+.card-h{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.card-h h3{font-size:.98rem;flex:1}
+.grid{display:grid;gap:16px}
+.grid > *{min-width:0}
+.g2{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+.mt{margin-top:14px}.mb{margin-bottom:14px}
+.row{display:flex;align-items:center;gap:10px}.between{justify-content:space-between}.wrap{flex-wrap:wrap}
+.muted{color:var(--muted)}.small{font-size:.82rem}.b{font-weight:800}
+.kpi{padding:16px 18px}
+.kpi .k-l{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:.8rem;font-weight:700}
+.kpi .k-l .ic{color:var(--accent)}
+.kpi .k-v{font-size:1.45rem;font-weight:800;margin-top:6px;letter-spacing:-.01em}
+.kpi .k-d{font-size:.74rem;font-weight:700;margin-top:2px}
+.k-d.up{color:var(--ok)}.k-d.down{color:var(--err)}.k-d.flat{color:var(--muted)}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:2.5px 10px;border-radius:99px;font-size:.72rem;font-weight:800;line-height:1.5}
+.b-ok{background:var(--ok-soft);color:var(--ok)}.b-err{background:var(--err-soft);color:var(--err)}
+.b-warn{background:var(--warn-soft);color:var(--warn)}.b-info{background:var(--info-soft);color:var(--info)}
+.b-muted{background:var(--surface2);color:var(--muted);border:1px solid var(--border)}
+.b-accent{background:var(--accent-soft);color:var(--accent)}
+.chip{padding:6px 14px;border-radius:99px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-weight:700;font-size:.8rem;cursor:pointer;transition:.15s}
+.chip:hover{color:var(--text)}
+.chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:9px 16px;border-radius:11px;font-weight:700;font-size:.86rem;cursor:pointer;border:1px solid transparent;transition:.15s;white-space:nowrap}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;box-shadow:0 4px 14px var(--accent-soft)}
+.btn-primary:hover:not(:disabled){filter:brightness(1.05)}
+.btn-outline{border-color:var(--border2);color:var(--text);background:var(--surface)}
+.btn-outline:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.btn-ghost{background:none;color:var(--muted)}
+.btn-ghost:hover:not(:disabled){color:var(--text);background:var(--surface2)}
+.btn-danger{background:var(--err-soft);color:var(--err)}
+.btn-danger:hover:not(:disabled){filter:brightness(1.03)}
+.btn-sm{padding:6px 12px;font-size:.78rem;border-radius:9px}
+.btn-block{width:100%}
+.input,.select,.textarea{width:100%;padding:10px 13px;border-radius:11px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-family:inherit;font-size:.9rem;transition:border .15s,box-shadow .15s}
+.input:focus,.select:focus,.textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.textarea{min-height:88px;resize:vertical}
+.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(0% + 16px) 55%,calc(0% + 21px) 55%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-inline-end:34px}
+[dir="ltr"] .select{background-position:calc(100% - 16px) 55%,calc(100% - 21px) 55%}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:4px}
+.field label{font-size:.8rem;font-weight:700;color:var(--muted)}
+.form-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px 14px}
+.form-grid .full{grid-column:1/-1}
+.switch{position:relative;width:42px;height:24px;border-radius:99px;background:var(--border2);cursor:pointer;transition:.2s;flex:none;border:none}
+#view button:not([class]){min-height:30px;min-width:30px;padding:4px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-weight:700;cursor:pointer;font-size:.8rem}
+#view button:not([class]):hover{border-color:var(--accent);color:var(--accent)}
+#view button:not([class]):disabled{opacity:.45;cursor:not-allowed}
+.switch::after{content:'';position:absolute;top:3px;inset-inline-start:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.switch.on{background:var(--ok)}
+.switch.on::after{inset-inline-start:21px}
+
+/* ---------- tables ---------- */
+.tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+.tbl{width:100%;border-collapse:collapse;font-size:.86rem;min-width:640px}
+.tbl th{text-align:start;padding:11px 14px;font-size:.74rem;font-weight:800;color:var(--muted);border-bottom:1px solid var(--border);background:var(--surface2);position:sticky;top:0;white-space:nowrap}
+.tbl td{padding:10px 14px;border-bottom:1px solid var(--border);vertical-align:middle}
+.tbl tr:last-child td{border-bottom:none}
+.tbl tbody tr{transition:background .12s}
+.tbl tbody tr:hover{background:var(--surface2)}
+.tbl .acts{display:flex;gap:6px;justify-content:flex-end}
+
+/* ---------- charts ---------- */
+.chart-card{padding:16px 18px}
+.chart-title{font-size:.88rem;font-weight:800;display:flex;align-items:center;gap:8px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px}
+.legend span{font-size:.74rem;color:var(--muted);font-weight:700;display:inline-flex;align-items:center;gap:6px}
+.legend i{width:9px;height:9px;border-radius:3px;display:inline-block}
+.barchart{display:flex;align-items:flex-end;gap:8px;height:150px;margin-top:12px}
+.barchart .bcol{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:5px;text-align:center;min-width:0}
+.barchart .bcol > div{border-radius:7px 7px 0 0;background:linear-gradient(180deg,var(--accent2),var(--accent));min-height:3px;transition:height .4s}
+.barchart .bcol small{font-size:.62rem;color:var(--muted);font-weight:700;white-space:nowrap}
+.donut-wrap{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+
+/* ---------- modal / toast / states ---------- */
+#modalMask{position:fixed;inset:0;background:rgba(10,12,18,.55);backdrop-filter:blur(3px);display:none;place-items:center;z-index:60;padding:18px}
+#modalMask.open{display:grid}
+#modalBox{width:min(620px,100%);max-height:88vh;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-xl);box-shadow:var(--shadow-lg);animation:pop .18s ease}
+@keyframes pop{from{transform:scale(.96);opacity:0}to{transform:scale(1);opacity:1}}
+.m-head{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);z-index:2}
+.m-head h3{flex:1;font-size:1rem}
+.m-body{padding:18px 20px}
+.m-foot{padding:14px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px;position:sticky;bottom:0;background:var(--surface)}
+#toasts{position:fixed;bottom:18px;inset-inline-start:50%;transform:translateX(50%);z-index:80;display:flex;flex-direction:column;gap:8px;align-items:center}
+[dir="rtl"] #toasts{transform:translateX(50%)}
+.toast{display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:10px 16px;border-radius:13px;box-shadow:var(--shadow-lg);font-size:.86rem;font-weight:600;animation:pop .2s ease;max-width:min(480px,90vw)}
+.toast.ok .ti{color:var(--ok)}.toast.err .ti{color:var(--err)}.toast.warn .ti{color:var(--warn)}.toast.info .ti{color:var(--info)}
+.note{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:var(--r-md);font-size:.84rem;background:var(--surface2);border:1px solid var(--border)}
+.note > .ic{margin-top:3px;color:var(--accent)}
+.note.info{background:var(--info-soft);border-color:color-mix(in srgb,var(--info) 30%,transparent)}
+.note.info > .ic{color:var(--info)}
+.note.warn{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 30%,transparent)}
+.note.warn > .ic{color:var(--warn)}
+.note.ok{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
+.note.ok > .ic{color:var(--ok)}
+.empty{text-align:center;padding:36px 16px;color:var(--muted)}
+.empty .ic{width:34px;height:34px;margin-bottom:10px;opacity:.6}
+.skel{background:linear-gradient(90deg,var(--surface2) 25%,var(--border) 50%,var(--surface2) 75%);background-size:200% 100%;animation:sh 1.1s infinite;border-radius:9px;height:12px}
+@keyframes sh{from{background-position:200% 0}to{background-position:-200% 0}}
+.spinner{border:2.5px solid var(--border);border-top-color:var(--accent);border-radius:50%;width:22px;height:22px;animation:spin .7s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---------- banner preview & misc ---------- */
+.banner-prev{border-radius:var(--r-md);padding:18px;color:#fff;min-height:86px;display:flex;flex-direction:column;justify-content:center;gap:4px;position:relative;overflow:hidden}
+.banner-prev b{font-size:1rem}.banner-prev span{font-size:.8rem;opacity:.9}
+.banner-prev .bcta{position:absolute;inset-inline-end:14px;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.4);padding:5px 12px;border-radius:9px;font-size:.75rem;font-weight:800}
+.order-btns{display:flex;flex-direction:column;gap:3px}
+.order-btns button{width:24px;height:22px;border:1px solid var(--border2);background:var(--surface);border-radius:6px;cursor:pointer;color:var(--muted);font-size:.6rem;display:grid;place-items:center}
+.order-btns button:hover{color:var(--accent);border-color:var(--accent)}
+.kv{display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px dashed var(--border);font-size:.86rem}
+.kv:last-child{border-bottom:none}
+.kv .k{color:var(--muted);font-weight:600}
+.hl-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px dashed var(--border)}
+.hl-row:last-child{border-bottom:none}
+.hl-row .hi{width:34px;height:34px;border-radius:10px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;flex:none}
+.hl-row p{font-size:.8rem;color:var(--muted)}
+.hl-row b{font-size:.86rem}
+@media (max-width:1100px){.g4{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:900px){
+  #shell{grid-template-columns:64px minmax(0,1fr)}
+  .sidebar{padding:12px 8px}
+  .side-brand b,.side-brand small,.nav-item span.n-label,.nav-sec,.side-user .su-n,.side-user .su-r,.nav-item .n-count{display:none}
+  .nav-item{justify-content:center;padding:11px}
+  .side-brand{justify-content:center;padding:4px 0 14px}
+  .side-user{justify-content:center}
+  #menuBtn{display:none}
+}
+@media (max-width:680px){
+  .g4,.g3,.g2,.form-grid{grid-template-columns:1fr}
+  .main{padding:14px}
+  .topbar{padding:0 10px;gap:8px}
+  .topbar h1{font-size:.95rem}
+  /* sidebar becomes an off-canvas drawer */
+  #shell{grid-template-columns:minmax(0,1fr)}
+  .sidebar{
+    position:fixed;top:0;inset-inline-start:0;width:min(86vw,300px);height:100vh;height:100dvh;
+    z-index:70;box-shadow:0 0 46px rgba(0,0,0,.4);padding:16px 12px;
+    transition:transform .26s ease;
+  }
+  [dir="rtl"] .sidebar{transform:translateX(105%)}
+  [dir="ltr"] .sidebar{transform:translateX(-105%)}
+  .sidebar.open{transform:translateX(0) !important}
+  .side-mask{display:none;position:fixed;inset:0;background:rgba(10,8,18,.55);z-index:65}
+  .side-mask.open{display:block}
+  #menuBtn{display:grid}
+  .side-brand b,.side-brand small,.nav-item span.n-label,.nav-sec,.side-user .su-n,.side-user .su-r,.nav-item .n-count{display:revert}
+  .nav-item{justify-content:flex-start;padding:12px;min-height:46px;font-size:.94rem}
+  .side-brand{justify-content:flex-start;padding:6px 10px 16px}
+  .side-user{justify-content:flex-start}
+}
+/* touch targets on tablets & phones */
+@media (max-width:900px){
+  .btn,.btn-sm{min-height:38px}
+  .btn-sm{padding:9px 15px;font-size:.82rem}
+  .chip{min-height:36px;padding:8px 15px}
+  .iconbtn{width:40px;height:40px}
+  .nav-item{min-height:44px}
+  .switch{width:54px;height:34px}
+  .switch::after{content:'';position:absolute;inset:-7px -5px}
+  input,.select,textarea{font-size:16px}
+  .tbl-wrap{-webkit-overflow-scrolling:touch}
+  #view button:not([class]){min-height:36px;min-width:36px;padding:7px 11px}
+}
+@media print{.sidebar,.topbar,.btn,.chip{display:none!important}}
+</style>
+</head>
+<body>
+<!-- ================= LOGIN ================= -->
+<div id="loginScreen">
+  <div class="orb"></div><div class="orb two"></div>
+  <div class="login-card">
+    <div class="brand"><span class="logo">✦</span><div><h1>HairVision Admin</h1><p class="sub" id="lgSub">مرکز کنترل و مدیریت پلتفرم</p></div></div>
+    <div class="login-warn" id="loginWarn"></div>
+    <div class="field"><label id="lgEmailL">ایمیل مدیر</label><input class="input" id="lgEmail" type="email" autocomplete="username" dir="ltr"></div>
+    <div class="field mt"><label id="lgPassL">گذرواژه</label><input class="input" id="lgPass" type="password" autocomplete="current-password" dir="ltr"></div>
+    <button class="btn btn-primary btn-block mt" id="lgGo">ورود به کنسول</button>
+    <div id="loginErr"></div>
+    <div class="login-note" id="lgNote"></div>
+    <div class="row between mt"><button class="btn btn-ghost btn-sm" id="lgLang">English</button><button class="btn btn-ghost btn-sm" id="lgTheme">Theme</button></div>
+  </div>
+</div>
+
+<!-- ================= SHELL ================= -->
+<div id="shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="side-brand"><span class="logo">✦</span><div><b id="sbName">HairVision</b><small id="sbRole">ADMIN CONSOLE</small></div></div>
+    <nav id="navBox"></nav>
+    <div class="side-user">
+      <div class="avatar-sm" id="suA">—</div>
+      <div style="flex:1;min-width:0"><div class="su-n" id="suN">—</div><div class="su-r" id="suR">—</div></div>
+      <button class="iconbtn" id="logoutBtn" title="خروج" onclick="adminLogout()">⏻</button>
+    </div>
+  </aside>
+  <div>
+    <div class="notice-bar" id="noticeBar"></div>
+    <header class="topbar">
+      <button class="iconbtn" id="menuBtn">☰</button>
+      <h1 id="pageTitle">—</h1>
+      <button class="iconbtn" id="langBtn" title="Language">EN</button>
+      <button class="iconbtn" id="themeBtn" title="Theme">◐</button>
+      <button class="iconbtn" id="refreshBtn" title="Refresh">⟳</button>
+    </header>
+    <main class="main" id="view"></main>
+  </div>
+</div>
+
+<div class="side-mask" id="sideMask"></div>
+<div id="modalMask" onclick="if(event.target===this)closeModal()"><div id="modalBox"></div></div>
+<div id="toasts"></div>
+
+<script>
+/* ============================================================
+   HairVision Admin Console — single-file management system
+   Shares the demo platform store (hv_db_v1) with app.html and
+   drives it through the published config store (hv_admin_cfg_v1).
+   ============================================================ */
+'use strict';
+
+/* ---------------- i18n (EN / FA) ---------------- */
+const I18N = {
+en: {
+  'app.title':'HairVision Admin','app.sub':'Management & control center','app.login':'Sign in to console',
+  'lg.email':'Administrator email','lg.pass':'Password','lg.note':'Sign-in uses the platform account store. Staff roles: super, admin, content, support, finance, analyst. MFA: pending backend configuration.',
+  'lg.warn':'Platform store not found. Open <a href="app.html">app.html</a> once first so the shared database is created, then come back.',
+  'lg.errRate':'Too many attempts — wait a minute.','lg.errCreds':'Invalid email or password.','lg.errStaff':'This account has no console access (staff role required).',
+  'nav.analytics':'Analytics','nav.ops':'Operations','nav.content':'Content','nav.money':'Revenue & credits','nav.system':'System',
+  'm.dash':'Dashboard','m.users':'Users','m.styles':'Hairstyles','m.cats':'Categories','m.banners':'Banners','m.sections':'Home sections',
+  'm.ai':'AI engine','m.plans':'Plans & payments','m.credits':'Credits & ledger','m.notif':'Notifications','m.coupons':'Coupons',
+  'm.tickets':'Support tickets','m.config':'App configuration','m.audit':'Audit log','m.system':'System & backup',
+  'r.super':'Super admin','r.admin':'Admin','r.content':'Content manager','r.support':'Support agent','r.finance':'Finance manager','r.analyst':'Analyst',
+  'c.save':'Save','c.cancel':'Cancel','c.close':'Close','c.delete':'Delete','c.edit':'Edit','c.add':'Add','c.search':'Search…','c.all':'All',
+  'c.confirm':'Confirm','c.publish':'Publish','c.rollback':'Rollback','c.export':'Export CSV','c.refresh':'Refresh','c.none':'Nothing here yet',
+  'c.pending':'Pending configuration','c.enabled':'Enabled','c.disabled':'Disabled','c.status':'Status','c.actions':'Actions','c.date':'Date','c.user':'User','c.price':'Amount','c.type':'Type','c.reason':'Reason','c.name':'Name',
+  'd.users':'Registered users','d.active':'Active accounts','d.newToday':'New today','d.dau':'Active today','d.mau':'Active 30d',
+  'd.gens':'AI generations','d.succRate':'Success rate','d.subs':'Active subscriptions','d.pro':'Pro subscribers','d.revM':'Revenue this month','d.revY':'Revenue this year','d.credits':'Credits consumed','d.costs':'Est. AI costs',
+  'd.growth':'User growth — 30 days','d.rev6':'Revenue — 6 months','d.gen7':'Generations — 7 days','d.plans':'Plan distribution',
+  'd.recentU':'Recent registrations','d.recentP':'Recent payments','d.health':'System health','d.activities':'Recent activity',
+  'h.backend':'Local demo backend','h.storage':'Store size','h.ai':'AI provider','h.pending':'Not configured — set it in AI engine',
+  'u.email':'Email','u.plan':'Plan','u.roles':'Roles','u.credits':'Credit balance','u.created':'Registered','u.last':'Last activity','u.detail':'User details',
+  'u.suspend':'Suspend','u.activate':'Reactivate','u.suspended':'Suspended','u.active':'Active','u.adjust':'Adjust credits','u.delta':'Amount (+/-)','u.hist':'Generation history','u.pays':'Payments','u.grant':'Grant staff role','u.revoke':'Revoke',
+  'u.lockSelf':'You cannot change your own roles.','u.noSel':'Select a user first.',
+  's.nameFa':'Name (Persian)','s.nameEn':'Name (English)','s.nameAr':'Name (Arabic)','s.gender':'Gender','s.cat':'Category','s.len':'Length','s.pop':'Popularity',
+  's.featured':'Featured','s.premium':'Premium only','s.enabled':'Visible in app','s.custom':'Custom','s.seed':'Catalog','s.override':'Override','s.sync':'Open the app once to sync the catalog snapshot.',
+  'g.m':'Men','g.w':'Women','g.u':'Unisex',
+  'b.title':'Title','b.sub':'Subtitle','b.cta':'Button label','b.target':'Destination','b.style':'Appearance','b.start':'Starts','b.end':'Ends','b.preview':'Preview','b.new':'New banner','b.schedule':'Schedule (optional)',
+  'sec.visible':'Visible on home','sec.order':'Order','sec.title':'Section title override','sec.hint':'Publish after changes — the app home screen follows this order without an app update.',
+  'ai.provider':'Provider','ai.base':'Provider base URL','ai.model':'Model (legacy)','ai.imgModel':'Image model','ai.chatModel':'Text model (advice)','ai.key':'API key','ai.keyHint':'Demo: kept in this browser only. Production: server-side secret — never ship keys in the app.',
+  'ai.custom':'Custom (OpenAI-compatible)','ai.textOnly':'Claude is text/vision only — image generation needs OpenAI or Gemini.','ai.test':'Test connection','ai.testing':'Testing…','ai.testOk':'Connection OK','ai.testFail':'Connection failed','ai.testNet':'Network / CORS error','ai.testMissing':'Base URL and key are required.',
+  'ai.timeout':'Timeout (s)','ai.upload':'Max upload (MB)','ai.freeDaily':'Free plan monthly scans','ai.proM':'Pro monthly image credits','ai.cost':'Cost per generation (Toman)',
+  'ai.metrics':'Provider metrics','ai.configured':'Configured','ai.set':'Save AI settings','ai.notrack':'Failure counts are not instrumented yet — pending backend integration.',
+  'p.plans':'Subscription plans','p.editPrice':'Edit monthly price','p.newPrice':'New monthly price (Toman)','p.pays':'Payment transactions','p.rev':'Revenue','p.ok':'Successful','p.fail':'Failed',
+  'cr.settings':'Credit rules','cr.reg':'Credits on registration','cr.gen':'Cost per image generation','cr.ledger':'Credit ledger','cr.adjust':'Manual adjustment','cr.balance':'Balance after',
+  'n.compose':'New notification','n.title':'Title','n.body':'Message','n.target':'Audience','n.all':'All active users','n.role':'Staff only','n.pro':'Pro subscribers','n.free':'Free users','n.send':'Send','n.history':'Campaign history','n.sent':'sent','n.push':'In-app notifications. Push (FCM): pending backend configuration.',
+  'cp.code':'Code','cp.kind':'Type','cp.percent':'Percent discount','cp.fixed':'Fixed discount','cp.credits':'Grant credits','cp.value':'Value','cp.maxUses':'Max uses','cp.used':'Used','cp.expires':'Expires','cp.new':'New coupon','cp.hint':'Percent/fixed coupons apply at checkout in the app; credit coupons are granted after a successful purchase.',
+  't.subject':'Subject','t.from':'From','t.prio':'Priority','t.reply':'Reply','t.sendReply':'Send reply','t.notes':'Internal notes','t.statusOpen':'Open','t.statusProg':'In progress','t.statusWait':'Waiting','t.statusRes':'Resolved','t.statusClosed':'Closed',
+  'cfg.app':'Brand & identity','cfg.appName':'App name','cfg.tagline':'Tagline','cfg.heroT':'Hero title','cfg.heroS':'Hero subtitle','cfg.email':'Support email','cfg.social':'Social links','cfg.lang':'Default language','cfg.maint':'Maintenance mode','cfg.maintMsg':'Maintenance message','cfg.ver':'Minimum app version','cfg.force':'Force update below minimum','cfg.urls':'Terms / privacy URLs','cfg.notice':'Site notice bar','cfg.versions':'Version history','cfg.published':'Published','cfg.restored':'Configuration restored — publish to apply a new version.',
+  'a.audit':'All sensitive actions are logged with actor, target and metadata.','a.actor':'Actor','a.action':'Action','a.target':'Target',
+  'y.storage':'Storage usage','y.tables':'Table sizes','y.backup':'Backup & restore','y.download':'Download backup (JSON)','y.restore':'Restore from file','y.wipe':'Reset demo store','y.checks':'Health checks','y.restoreOk':'Store restored — reload the app tab as well.',
+  'g.confirmWipe':'This deletes ALL platform data in this browser and re-seeds it on next app open. Type the app name to confirm:',
+  'g.saved':'Saved ✓','g.published':'Published — new version','g.noPerm':'No permission for this module',
+  'dash.welcome':'Welcome back','dash.sub':'Here is what is happening on the platform today.',
+  'common.currency':'Toman','misc.rows':'rows'
+},
+fa: {
+  'app.title':'هیرویژن ادمین','app.sub':'مرکز مدیریت و کنترل پلتفرم','app.login':'ورود به کنسول',
+  'lg.email':'ایمیل مدیر','lg.pass':'گذرواژه','lg.note':'ورود با مخزن حساب‌های پلتفرم انجام می‌شود. نقش‌های پرسنلی: super، admin، content، support، finance، analyst. ورود دومرحله‌ای (MFA): در انتظار پیاده‌سازی بک‌اند.',
+  'lg.warn':'مخزن پلتفرم پیدا نشد. ابتدا یک‌بار <a href="app.html">app.html</a> را باز کنید تا پایگاه‌دادهٔ مشترک ساخته شود، بعد برگردید.',
+  'lg.errRate':'تلاش بیش از حد — یک دقیقه صبر کنید.','lg.errCreds':'ایمیل یا گذرواژه نادرست است.','lg.errStaff':'این حساب دسترسی کنسول ندارد (نقش پرسنلی لازم است).',
+  'nav.analytics':'تحلیل‌ها','nav.ops':'عملیات','nav.content':'محتوا','nav.money':'درآمد و اعتبار','nav.system':'سیستم',
+  'm.dash':'داشبورد','m.users':'کاربران','m.styles':'مدل‌های مو','m.cats':'دسته‌بندی‌ها','m.banners':'بنرها','m.sections':'سکشن‌های خانه',
+  'm.ai':'موتور پردازش','m.plans':'پلن‌ها و پرداخت','m.credits':'اعتبار و دفتر کل','m.notif':'اطلاع‌رسانی','m.coupons':'کوپن‌ها',
+  'm.tickets':'تیکت‌های پشتیبانی','m.config':'تنظیمات اپ','m.audit':'گزارش حسابرسی','m.system':'سیستم و پشتیبان',
+  'r.super':'مدیر ارشد','r.admin':'مدیر','r.content':'مدیر محتوا','r.support':'کارشناس پشتیبانی','r.finance':'مدیر مالی','r.analyst':'تحلیل‌گر',
+  'c.save':'ذخیره','c.cancel':'انصراف','c.close':'بستن','c.delete':'حذف','c.edit':'ویرایش','c.add':'افزودن','c.search':'جستجو…','c.all':'همه',
+  'c.confirm':'تایید','c.publish':'انتشار','c.rollback':'بازگردانی','c.export':'خروجی CSV','c.refresh':'به‌روزرسانی','c.none':'هنوز چیزی اینجا نیست',
+  'c.pending':'در انتظار پیکربندی','c.enabled':'فعال','c.disabled':'غیرفعال','c.status':'وضعیت','c.actions':'عملیات','c.date':'تاریخ','c.user':'کاربر','c.price':'مبلغ','c.type':'نوع','c.reason':'دلیل','c.name':'نام',
+  'd.users':'کاربران ثبت‌نام‌شده','d.active':'حساب‌های فعال','d.newToday':'ثبت‌نام امروز','d.dau':'فعال امروز','d.mau':'فعال ۳۰ روز',
+  'd.gens':'پردازش‌ها','d.succRate':'نرخ موفقیت','d.subs':'اشتراک‌های فعال','d.pro':'مشترکین پولی','d.revM':'درآمد این ماه','d.revY':'درآمد امسال','d.credits':'اعتبار مصرف‌شده','d.costs':'هزینهٔ تقریبی پردازش',
+  'd.growth':'رشد کاربران — ۳۰ روز','d.rev6':'درآمد — ۶ ماه','d.gen7':'پردازش‌ها — ۷ روز','d.plans':'توزیع پلن‌ها',
+  'd.recentU':'ثبت‌نام‌های اخیر','d.recentP':'پرداخت‌های اخیر','d.health':'سلامت سیستم','d.activities':'فعالیت‌های اخیر',
+  'h.backend':'بک‌اند آزمایشی محلی','h.storage':'حجم مخزن','h.ai':'ارائه‌دهندهٔ پردازش','h.pending':'تنظیم نشده — از «موتور پردازش» تنظیم کنید',
+  'u.email':'ایمیل','u.plan':'پلن','u.roles':'نقش‌ها','u.credits':'موجودی اعتبار','u.created':'ثبت‌نام','u.last':'آخرین فعالیت','u.detail':'جزئیات کاربر',
+  'u.suspend':'تعلیق','u.activate':'فعال‌سازی','u.suspended':'معلق','u.active':'فعال','u.adjust':'اصلاح اعتبار','u.delta':'مقدار (+/-)','u.hist':'تاریخچهٔ پردازش','u.pays':'پرداخت‌ها','u.grant':'دادن نقش پرسنلی','u.revoke':'سلب نقش',
+  'u.lockSelf':'نمی‌توانید نقش‌های خودتان را تغییر دهید.','u.noSel':'ابتدا کاربر را انتخاب کنید.',
+  's.nameFa':'نام (فارسی)','s.nameEn':'نام (English)','s.nameAr':'نام (العربية)','s.gender':'جنسیت','s.cat':'دسته','s.len':'طول','s.pop':'محبوبیت',
+  's.featured':'ویژه','s.premium':'فقط پلن پولی','s.enabled':'نمایش در اپ','s.custom':'سفارشی','s.seed':'کاتالوگ','s.override':'اُورراید','s.sync':'برای همگام‌سازی کاتالوگ، یک‌بار اپ را باز کنید.',
+  'g.m':'آقایان','g.w':'بانوان','g.u':'یونیسکس',
+  'b.title':'عنوان','b.sub':'زیرعنوان','b.cta':'متن دکمه','b.target':'مقصد','b.style':'ظاهر','b.start':'شروع','b.end':'پایان','b.preview':'پیش‌نمایش','b.new':'بنر جدید','b.schedule':'زمان‌بندی (اختیاری)',
+  'sec.visible':'نمایش در صفحهٔ خانه','sec.order':'ترتیب','sec.title':'عنوان سفارشی سکشن','sec.hint':'بعد از تغییرها «انتشار» بزنید — صفحهٔ خانهٔ اپ بدون به‌روزرسانی، همین ترتیب را اجرا می‌کند.',
+  'ai.provider':'ارائه‌دهنده','ai.base':'آدرس پایهٔ ارائه‌دهنده','ai.model':'مدل (قدیمی)','ai.imgModel':'مدل تصویر','ai.chatModel':'مدل متنی (مشاوره)','ai.key':'کلید API','ai.keyHint':'دمو: فقط در همین مرورگر ذخیره می‌شود. تولیدی: کلید فقط روی سرور — هرگز کلید داخل اپ قرار نگیرد.',
+  'ai.custom':'سفارشی (سازگار با OpenAI)','ai.textOnly':'کلاد فقط متن/تحلیل می‌دهد — تولید تصویر با OpenAI یا Gemini.','ai.test':'تست اتصال','ai.testing':'در حال بررسی…','ai.testOk':'اتصال برقرار شد','ai.testFail':'اتصال برقرار نشد','ai.testNet':'خطای شبکه یا CORS','ai.testMissing':'آدرس پایه و کلید لازم است.',
+  'ai.timeout':'تایم‌اوت (ثانیه)','ai.upload':'حداکثر حجم آپلود (MB)','ai.freeDaily':'اسکن ماهانهٔ پلن رایگان','ai.proM':'اعتبار تصویر ماهانهٔ پولی','ai.cost':'هزینهٔ هر پردازش (تومان)',
+  'ai.metrics':'سنجه‌های ارائه‌دهنده','ai.configured':'تنظیم‌شده','ai.set':'ذخیرهٔ تنظیمات پردازش','ai.notrack':'شمارش پردازش‌های ناموفق هنوز ابزاردقیق نشده — در انتظار بک‌اند.',
+  'p.plans':'پلن‌های اشتراک','p.editPrice':'ویرایش قیمت ماهانه','p.newPrice':'قیمت جدید ماهانه (تومان)','p.pays':'تراکنش‌های پرداخت','p.rev':'درآمد','p.ok':'موفق','p.fail':'ناموفق',
+  'cr.settings':'قواعد اعتبار','cr.reg':'اعتبار هنگام ثبت‌نام','cr.gen':'هزینهٔ هر تولید تصویر','cr.ledger':'دفتر کل اعتبار','cr.adjust':'اصلاح دستی','cr.balance':'موجودی پس از تغییر',
+  'n.compose':'اطلاعیهٔ جدید','n.title':'عنوان','n.body':'متن','n.target':'مخاطب','n.all':'همهٔ کاربران فعال','n.role':'فقط پرسنل','n.pro':'مشترکین پولی','n.free':'کاربران رایگان','n.send':'ارسال','n.history':'تاریخچهٔ کمپین‌ها','n.sent':'ارسال‌شده','n.push':'اطلاعیهٔ درون‌اپی. نوتیفیکیشن (FCM): در انتظار پیکربندی بک‌اند.',
+  'cp.code':'کد','cp.kind':'نوع','cp.percent':'درصد تخفیف','cp.fixed':'تخفیف ثابت','cp.credits':'اعطای اعتبار','cp.value':'مقدار','cp.maxUses':'سقف استفاده','cp.used':'استفاده‌شده','cp.expires':'انقضا','cp.new':'کوپن جدید','cp.hint':'کوپن درصدی/ثابت در تسویه‌حساب اپ اعمال می‌شود؛ کوپن اعتباری بعد از پرداخت موفق به حساب کاربر واریز می‌گردد.',
+  't.subject':'موضوع','t.from':'فرستنده','t.prio':'اولویت','t.reply':'پاسخ','t.sendReply':'ارسال پاسخ','t.notes':'یادداشت داخلی','t.statusOpen':'باز','t.statusProg':'در حال بررسی','t.statusWait':'در انتظار کاربر','t.statusRes':'حل‌شده','t.statusClosed':'بسته',
+  'cfg.app':'هویت برند','cfg.appName':'نام اپ','cfg.tagline':'شعار','cfg.heroT':'عنوان هیرو','cfg.heroS':'زیرعنوان هیرو','cfg.email':'ایمیل پشتیبانی','cfg.social':'شبکه‌های اجتماعی','cfg.lang':'زبان پیش‌فرض','cfg.maint':'حالت تعمیر','cfg.maintMsg':'پیام حالت تعمیر','cfg.ver':'حداقل نسخهٔ اپ','cfg.force':'به‌روزرسانی اجباری زیر حداقل نسخه','cfg.urls':'لینک قوانین / حریم خصوصی','cfg.notice':'نوار اطلاع‌رسانی سایت','cfg.versions':'تاریخچهٔ نسخه‌ها','cfg.published':'منتشرشده','cfg.restored':'پیکربندی بازگردانی شد — برای نسخهٔ جدید «انتشار» بزنید.',
+  'a.audit':'همهٔ اقدامات حساس با مجری، هدف و جزئیات ثبت می‌شود.','a.actor':'مجری','a.action':'اقدام','a.target':'هدف',
+  'y.storage':'مصرف فضای ذخیره‌سازی','y.tables':'حجم جداول','y.backup':'پشتیبان و بازیابی','y.download':'دانلود پشتیبان (JSON)','y.restore':'بازیابی از فایل','y.wipe':'بازنشانی مخزن آزمایشی','y.checks':'بررسی سلامت','y.restoreOk':'مخزن بازیابی شد — تب اپ را هم بارگذاری مجدد کنید.',
+  'g.confirmWipe':'این کار همهٔ داده‌های پلتفرم را در این مرورگر حذف و در باز شدن بعدی اپ از نو می‌سازد. برای تایید نام اپ را وارد کنید:',
+  'g.saved':'ذخیره شد ✓','g.published':'منتشر شد — نسخهٔ جدید','g.noPerm':'دسترسی به این ماژول را ندارید',
+  'dash.welcome':'خوش آمدید','dash.sub':'وضعیت امروز پلتفرم در یک نگاه.',
+  'common.currency':'تومان','misc.rows':'ردیف'
+}
+};
+</script>
+<script>
+/* ---------------- helpers ---------------- */
+const $id = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const uid = () => 'ad_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const nowIso = () => new Date().toISOString();
+const dayMs = 86400000;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const clampN = (v, a, b) => Math.min(b, Math.max(a, v));
+const S = { lang: localStorage.getItem('hv_admin_lang') || 'fa', theme: localStorage.getItem('hv_admin_theme') || 'light', user: null, page: 'dash', role: 'admin' };
+const T = k => (I18N[S.lang] && I18N[S.lang][k]) || (I18N.en && I18N.en[k]) || k;
+const fmtNum = v => new Intl.NumberFormat(S.lang === 'fa' ? 'fa-IR' : 'en-US').format(v);
+const money = v => fmtNum(Math.round(v || 0)) + ' ' + T('common.currency');
+function fmtDate(iso, withTime) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d)) return '—';
+  const loc = S.lang === 'fa' ? 'fa-IR' : 'en-US';
+  return d.toLocaleDateString(loc, { year: 'numeric', month: '2-digit', day: '2-digit' }) + (withTime ? ' ' + d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' }) : '');
+}
+function cmpVer(a, b) {
+  const pa = String(a || '0').split('.').map(Number), pb = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < 3; i++) { const x = pa[i] || 0, y = pb[i] || 0; if (x !== y) return x < y ? -1 : 1; }
+  return 0;
+}
+
+/* ---------------- icons ---------------- */
+const ICON = {
+  dash:'<path d="M3 3h8v8H3zM13 3h8v5h-8zM13 12h8v9h-8zM3 15h8v6H3z"/>',
+  users:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  scissors:'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"/>',
+  tag:'<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/>',
+  image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+  layout:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
+  zap:'<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  card:'<rect x="1" y="4" width="22" height="16" rx="2"/><path d="M1 10h22"/>',
+  coins:'<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18M7 6h1v4"/>',
+  bell:'<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  gift:'<polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><path d="M12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
+  headset:'<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>',
+  sliders:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  history:'<path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l4 2"/>',
+  server:'<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  edit:'<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z"/>',
+  trash:'<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+  check:'<path d="M20 6L9 17l-5-5"/>',
+  x:'<path d="M18 6L6 18M6 6l12 12"/>',
+  send:'<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  refresh:'<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+  eye:'<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  alert:'<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
+  trending:'<path d="M23 6l-9.5 9.5-5-5L1 18"/><path d="M17 6h6v6"/>',
+  arrowU:'<path d="M18 15l-6-6-6 6"/>', arrowD:'<path d="M6 9l6 6 6-6"/>',
+  key:'<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3"/>',
+  file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>'
+};
+const ico = (n, cls) => `<svg class="ic ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ICON.dash}</svg>`;
+
+/* ---------------- shared platform store ---------------- */
+const DBA = {
+  KEY: 'hv_db_v1',
+  data: null,
+  load() {
+    try { const raw = localStorage.getItem(this.KEY); this.data = raw ? JSON.parse(raw) : null; } catch (e) { this.data = null; }
+    return this.data;
+  },
+  save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.data)); return true; } catch (e) { toast('err', 'storage quota exceeded'); return false; } },
+  all(t) { return (this.data && this.data[t]) || []; },
+  q(t, fn) { return this.all(t).filter(fn); },
+  find(t, id) { return this.all(t).find(r => r.id === id) || null; },
+  update(t, id, patch) { const r = this.find(t, id); if (r) { Object.assign(r, patch); r.updatedAt = nowIso(); this.save(); } return r; },
+  insert(t, row) { if (!this.data) return null; row.id = row.id || uid(); row.createdAt = row.createdAt || nowIso(); this.data[t].push(row); this.save(); return row; }
+};
+
+/* ---------------- admin config store (CMS) ---------------- */
+const CFG = {
+  KEY: 'hv_admin_cfg_v1',
+  data: null,
+  def() {
+    return {
+      banners: [],                       // {id,title,sub,cta,target,style,url,enabled,order,startAt,endAt}
+      sections: [                        // home layout for the Android/web app
+        { key: 'hero', visible: true }, { key: 'banners', visible: true }, { key: 'popular', visible: true, title: null },
+        { key: 'how', visible: true, title: null }, { key: 'cta', visible: true }
+      ],
+      styleOverrides: {},                // id -> {name?, featured?, premium?, enabled?, order?}
+      catLabels: {},                     // key -> {fa,en}
+      coupons: [],                       // {id,code,kind,value,maxUses,used,expiresAt,enabled}
+      ai: { provider: 'none', baseUrl: '', model: '', imgModel: '', chatModel: '', key: '', timeoutSec: 60, maxUploadMB: 8, freeScanQuota: null, costPerGen: null },
+      credits: { regCredits: null, genCost: null },
+      app: { appName: null, tagline: null, heroTitle: null, heroSub: null, supportEmail: null, socials: null, defaultLang: null,
+             maintenance: { on: false, msg: null }, minVersion: null, forceUpdate: false, termsUrl: null, privacyUrl: null, notice: null },
+      redemptions: [],                   // coupon usage ledger
+      campaigns: [],                     // sent notifications history
+      versions: []                       // publish history: {id,ts,label,snapshot}
+    };
+  },
+  load() {
+    try { const raw = localStorage.getItem(this.KEY); this.data = raw ? Object.assign(this.def(), JSON.parse(raw)) : this.def(); }
+    catch (e) { this.data = this.def(); }
+    return this.data;
+  },
+  save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.data)); } catch (e) { toast('err', 'config storage failed'); } },
+  publish(label) {
+    const snap = JSON.parse(JSON.stringify({ app: this.data.app, banners: this.data.banners, sections: this.data.sections, styleOverrides: this.data.styleOverrides, catLabels: this.data.catLabels, coupons: this.data.coupons, ai: this.data.ai, credits: this.data.credits }));
+    this.data.versions.unshift({ id: uid(), ts: nowIso(), label: label || ('v' + (this.data.versions.length + 1)), snapshot: snap });
+    this.data.versions = this.data.versions.slice(0, 20);
+    this.save(); audit('publish_config', 'hv_admin_cfg_v1', { label: label || '' });
+    toast('ok', T('g.published'));
+  },
+  restore(id) {
+    const v = this.data.versions.find(x => x.id === id);
+    if (!v) return;
+    Object.assign(this.data, JSON.parse(JSON.stringify(v.snapshot)));
+    this.save(); audit('rollback_config', 'hv_admin_cfg_v1', { version: v.label });
+    toast('ok', T('cfg.restored'));
+  }
+};
+
+/* ---------------- audit (writes to shared platform log) ---------------- */
+function audit(action, target, meta) {
+  if (!DBA.data) return;
+  DBA.data.auditLogs.push({ id: uid(), actorId: S.user ? S.user.id : 'system', action, target, meta: meta || null, ts: nowIso() });
+  if (DBA.data.auditLogs.length > 800) DBA.data.auditLogs = DBA.data.auditLogs.slice(-800);
+  DBA.save();
+}
+
+/* ---------------- password crypto (same scheme as the app) ---------------- */
+async function hashPw(pw, salt) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + '::' + pw));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function verifyPw(pw, rec) { return !!(rec && rec.hash && rec.salt) && rec.hash === await hashPw(pw, rec.salt); }
+
+/* ---------------- RBAC ---------------- */
+const STAFF_ROLES = ['super', 'admin', 'content', 'support', 'finance', 'analyst'];
+const ROLE_MODULES = {
+  super:   ['dash','users','styles','cats','banners','sections','ai','plans','credits','notif','coupons','tickets','config','audit','system'],
+  admin:   ['dash','users','styles','cats','banners','sections','ai','plans','credits','notif','coupons','tickets','config','audit'],
+  content: ['dash','styles','cats','banners','sections','config'],
+  support: ['dash','users','tickets','notif'],
+  finance: ['dash','plans','credits'],
+  analyst: ['dash']
+};
+const userRoles = u => (u && u.roles || []).filter(r => STAFF_ROLES.includes(r));
+const isStaff = u => userRoles(u).length > 0;
+const can = mod => userRoles(S.user).some(r => (ROLE_MODULES[r] || []).includes(mod));
+const roleLabel = r => T('r.' + r);
+const readOnly = mod => { // analyst & support read-only scopes
+  const roles = userRoles(S.user);
+  if (roles.includes('super') || roles.includes('admin')) return false;
+  if (mod === 'dash' || mod === 'audit') return roles.some(r => ['analyst', 'finance', 'support', 'content'].includes(r)) && !roles.includes('super') && !roles.includes('admin');
+  return false;
+};
+
+/* ---------------- toasts / modal ---------------- */
+function toast(kind, msg, ms) {
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind;
+  t.innerHTML = `<span class="ti">${ico(kind === 'ok' ? 'check' : kind === 'err' || kind === 'warn' ? 'alert' : 'bell')}</span><span>${esc(msg)}</span>`;
+  $id('toasts').appendChild(t);
+  setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .4s'; setTimeout(() => t.remove(), 400); }, ms || 3600);
+}
+function openModal(title, bodyHtml, footHtml) {
+  $id('modalBox').innerHTML = `
+    <div class="m-head"><h3>${esc(title)}</h3><button class="iconbtn" onclick="closeModal()" aria-label="close">${ico('x')}</button></div>
+    <div class="m-body">${bodyHtml}</div>
+    ${footHtml ? `<div class="m-foot">${footHtml}</div>` : ''}`;
+  $id('modalMask').classList.add('open');
+}
+function closeModal() { $id('modalMask').classList.remove('open'); $id('modalBox').innerHTML = ''; }
+function confirmDlg(msg, onYes, opts) {
+  openModal(T('c.confirm'), `<p style="font-size:.92rem">${esc(msg)}</p>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-danger" id="cfYes">${esc((opts && opts.yes) || T('c.confirm'))}</button>`);
+  $id('cfYes').onclick = async () => { closeModal(); await onYes(); };
+}
+
+/* ---------------- badges / page head / tables ---------------- */
+const badge = (txt, cls) => `<span class="badge ${cls || 'b-muted'}">${esc(txt)}</span>`;
+const statusBadge = st => badge(st, { active: 'b-ok', success: 'b-ok', failed: 'b-err', suspended: 'b-err', open: 'b-info', resolved: 'b-ok', closed: 'b-muted', expired: 'b-warn' }[st] || 'b-muted');
+function pageHead(title, sub, actionsHtml) {
+  return `<div class="row between wrap mb"><div><h2 style="font-size:1.25rem">${esc(title)}</h2>${sub ? `<p class="muted small mt" style="margin-top:2px">${esc(sub)}</p>` : ''}</div>
+    <div class="row wrap" style="gap:8px">${actionsHtml || ''}</div></div>`;
+}
+function emptyState(icon, msg) { return `<div class="empty">${ico(icon)}<p class="small">${esc(msg || T('c.none'))}</p></div>`; }
+function noPerm() { $id('view').innerHTML = `<div class="card">${emptyState('shield', T('g.noPerm'))}</div>`; $id('pageTitle').textContent = '—'; }
+
+function download(name, content, mime) {
+  const blob = new Blob([content], { type: mime || 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function toCsv(rows, cols) {
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  return '\uFEFF' + [cols.map(c => q(c.label)).join(',')].concat(rows.map(r => cols.map(c => q(typeof c.val === 'function' ? c.val(r) : r[c.key])).join(','))).join('\n');
+}
+
+/* ---------------- charts (hand-rolled SVG, no CDN) ---------------- */
+function barChart(data, h) {
+  const max = Math.max(1, ...data.map(d => d.value));
+  return `<div class="barchart" style="height:${h || 150}px">${data.map(d => `
+    <div class="bcol"><div style="height:${Math.max(3, Math.round(d.value / max * (h || 150) * 0.82))}px" title="${esc(d.label)}: ${fmtNum(d.value)}"></div><small>${esc(d.label)}</small></div>`).join('')}</div>`;
+}
+function lineChart(points, w, h, color) {
+  if (!points.length) return '<p class="muted small">—</p>';
+  const max = Math.max(1, ...points.map(p => p.value));
+  const step = points.length > 1 ? (w - 8) / (points.length - 1) : 0;
+  const pts = points.map((p, i) => [4 + i * step, (h - 8) * (1 - p.value / max) + 4]);
+  const path = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  const area = path + ` L${pts[pts.length - 1][0].toFixed(1)},${h - 2} L${pts[0][0].toFixed(1)},${h - 2} Z`;
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;margin-top:10px" preserveAspectRatio="none">
+    <defs><linearGradient id="lg1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${color || '#8b3dff'}" stop-opacity=".28"/><stop offset="100%" stop-color="${color || '#8b3dff'}" stop-opacity="0"/>
+    </linearGradient></defs>
+    <path d="${area}" fill="url(#lg1)"/><path d="${path}" fill="none" stroke="${color || '#8b3dff'}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    ${pts.map(p => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.4" fill="${color || '#8b3dff'}"/>`).join('')}</svg>`;
+}
+function donut(segs) {
+  const total = Math.max(1, segs.reduce((s, x) => s + x.value, 0));
+  const colors = ['#8b3dff', '#6941c6', '#0f9d58', '#0284c7', '#db2777', '#6b7280'];
+  let acc = 0, arcs = '';
+  segs.forEach((s, i) => {
+    const a0 = acc / total * 2 * Math.PI; acc += s.value; const a1 = acc / total * 2 * Math.PI;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const x0 = 50 + 40 * Math.sin(a0), y0 = 50 - 40 * Math.cos(a0), x1 = 50 + 40 * Math.sin(a1), y1 = 50 - 40 * Math.cos(a1);
+    if (s.value > 0) arcs += `<path d="M${x0.toFixed(2)} ${y0.toFixed(2)} A40 40 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}" fill="none" stroke="${colors[i % colors.length]}" stroke-width="15" stroke-linecap="butt"/>`;
+  });
+  return `<div class="donut-wrap"><svg viewBox="0 0 100 100" style="width:130px;height:130px">${arcs}<circle cx="50" cy="50" r="24" fill="var(--surface)"/></svg>
+    <div class="legend" style="flex-direction:column;align-items:flex-start;gap:6px">${segs.map((s, i) => `<span><i style="background:${colors[i % colors.length]}"></i>${esc(s.label)} — ${fmtNum(s.value)}</span>`).join('')}</div></div>`;
+}
+
+/* ---------------- navigation ---------------- */
+const NAV = [
+  { sec: 'nav.analytics' },
+  { key: 'dash', icon: 'dash' },
+  { sec: 'nav.money' },
+  { key: 'plans', icon: 'card' }, { key: 'credits', icon: 'coins' }, { key: 'coupons', icon: 'gift' },
+  { sec: 'nav.content' },
+  { key: 'styles', icon: 'scissors' }, { key: 'cats', icon: 'tag' }, { key: 'banners', icon: 'image' }, { key: 'sections', icon: 'layout' }, { key: 'config', icon: 'sliders' },
+  { sec: 'nav.ops' },
+  { key: 'users', icon: 'users' }, { key: 'notif', icon: 'bell' }, { key: 'tickets', icon: 'headset' }, { key: 'ai', icon: 'zap' },
+  { sec: 'nav.system' },
+  { key: 'audit', icon: 'history' }, { key: 'system', icon: 'server' }
+];
+/* module functions live in later script blocks — defer via thunks so this const can initialize early */
+const PAGES = {
+  dash: { t: 'm.dash', f: () => modDash() }, users: { t: 'm.users', f: () => modUsers() }, styles: { t: 'm.styles', f: () => modStyles() },
+  cats: { t: 'm.cats', f: () => modCats() }, banners: { t: 'm.banners', f: () => modBanners() }, sections: { t: 'm.sections', f: () => modSections() },
+  ai: { t: 'm.ai', f: () => modAi() }, plans: { t: 'm.plans', f: () => modPlans() }, credits: { t: 'm.credits', f: () => modCredits() },
+  notif: { t: 'm.notif', f: () => modNotif() }, coupons: { t: 'm.coupons', f: () => modCoupons() }, tickets: { t: 'm.tickets', f: () => modTickets() },
+  config: { t: 'm.config', f: () => modConfig() }, audit: { t: 'm.audit', f: () => modAudit() }, system: { t: 'm.system', f: () => modSystem() }
+};
+function go(page) { if (!PAGES[page]) return; S.page = page; renderPage(); }
+function renderPage() {
+  const p = PAGES[S.page];
+  $id('pageTitle').textContent = T(p.t);
+  [...document.querySelectorAll('.nav-item')].forEach(el => el.classList.toggle('active', el.dataset.page === S.page));
+  if (!can(S.page)) return noPerm();
+  p.f();
+}
+function renderNav() {
+  const counts = { tickets: DBA.all('tickets').filter(t => t.status === 'open').length, coupons: CFG.data.coupons.filter(c => c.enabled).length };
+  $id('navBox').innerHTML = NAV.map(n => n.sec ? `<div class="nav-sec">${T(n.sec)}</div>`
+    : (can(n.key) ? `<button class="nav-item" data-page="${n.key}" onclick="go('${n.key}')">${ico(n.icon)}<span class="n-label">${T('m.' + n.key)}</span>${counts[n.key] ? `<span class="n-count">${fmtNum(counts[n.key])}</span>` : ''}</button>` : '')).join('');
+}
+</script>
+<script>
+/* ============================================================
+   MODULE: Dashboard
+   ============================================================ */
+function dayStart(offsetDays) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (offsetDays || 0)); return d; }
+function eventUsers(daysBack) {
+  const since = dayStart(daysBack).getTime();
+  const ids = new Set();
+  DBA.all('aiUsage').forEach(u => { if (+new Date(u.ts) >= since) ids.add(u.userId); });
+  DBA.all('payments').forEach(p => { if (+new Date(p.ts) >= since) ids.add(p.userId); });
+  DBA.all('appointments').forEach(a => { if (+new Date(a.createdAt || a.ts || 0) >= since) ids.add(a.customerId); });
+  return ids;
+}
+function modDash() {
+  const users = DBA.all('users'), plans = DBA.all('plans'), pays = DBA.all('payments');
+  const okPays = pays.filter(p => p.status === 'success');
+  const today = dayStart(0).getTime(), mStart = (() => { const d = new Date(); d.setDate(1); d.setHours(0, 0, 0, 0); return d.getTime(); })(), yStart = new Date(new Date().getFullYear(), 0, 1).getTime();
+  const ai = DBA.all('aiUsage');
+  const dau = eventUsers(0).size, mau = eventUsers(29).size;
+  const revM = okPays.filter(p => +new Date(p.ts) >= mStart).reduce((s, p) => s + p.amount, 0);
+  const revY = okPays.filter(p => +new Date(p.ts) >= yStart).reduce((s, p) => s + p.amount, 0);
+  const gens = ai.length, genCost = (CFG.data.ai.costPerGen || 0) * gens;
+  const creditsUsed = CFG.data.credits.genCost ? gens * CFG.data.credits.genCost : gens;
+  // growth series 30d (cumulative)
+  const growth = []; let cum = 0;
+  for (let i = 29; i >= 0; i--) {
+    const s = dayStart(i).getTime(), e = s + dayMs;
+    cum += users.filter(u => +new Date(u.createdAt) >= s && +new Date(u.createdAt) < e).length;
+    growth.push({ label: '', value: cum });
+  }
+  // revenue 6m
+  const rev6 = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); d.setHours(0, 0, 0, 0);
+    const e = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    rev6.push({ label: S.lang === 'fa' ? d.toLocaleDateString('fa-IR', { month: 'long' }) : d.toLocaleDateString('en-US', { month: 'short' }), value: okPays.filter(p => { const t = +new Date(p.ts); return t >= +d && t < +e; }).reduce((s, p) => s + p.amount, 0) });
+  }
+  // generations 7d
+  const gen7 = [];
+  for (let i = 6; i >= 0; i--) {
+    const s = dayStart(i).getTime();
+    gen7.push({ label: fmtDate(new Date(s).toISOString()).slice(0, 5), value: ai.filter(u => +new Date(u.ts) >= s && +new Date(u.ts) < s + dayMs).length });
+  }
+  // plan distribution
+  const planSegs = plans.map(p => ({ label: (p.name[S.lang] || p.name.en || p.code), value: users.filter(u => (u.plan || 'free') === p.code).length }));
+  const healthRows = [
+    { n: T('h.backend'), ok: true, v: 'localStorage / hv_db_v1' },
+    { n: T('h.storage'), ok: true, v: fmtNum(Math.round((localStorage.getItem(DBA.KEY) || '').length / 1024)) + ' KB' },
+    { n: T('h.ai'), ok: !!(CFG.data.ai.baseUrl && CFG.data.ai.key), v: (CFG.data.ai.baseUrl && CFG.data.ai.key) ? T('ai.configured') : T('h.pending') }
+  ];
+  const kpi = (l, icon, v, sub, cls) => `<div class="card kpi"><div class="k-l"><span>${esc(l)}</span>${ico(icon)}</div><div class="k-v">${v}</div><div class="k-d ${cls || 'flat'}">${sub || ''}</div></div>`;
+  const uName = id => { const u = DBA.find('users', id); return u ? esc(u.name.fa) : '—'; };
+  $id('view').innerHTML = `
+    ${pageHead(T('dash.welcome') + '، ' + esc((S.user.name || {}).fa || ''), T('dash.sub'),
+      `<button class="btn btn-outline btn-sm" onclick="exportDashReport()">${ico('download')} ${T('c.export')}</button>`)}
+    <div class="grid g4">
+      ${kpi(T('d.users'), 'users', fmtNum(users.length), '+' + fmtNum(users.filter(u => +new Date(u.createdAt) >= today).length) + ' ' + T('d.newToday'), 'up')}
+      ${kpi(T('d.active'), 'check', fmtNum(users.filter(u => u.status === 'active').length), T('d.dau') + ': ' + fmtNum(dau) + ' · ' + T('d.mau') + ': ' + fmtNum(mau))}
+      ${kpi(T('d.gens'), 'zap', fmtNum(gens), `${T('m.styles')}: ${fmtNum(ai.filter(x => x.kind === 'scan').length)} · ${fmtNum(ai.filter(x => x.kind === 'tryon').length)}`)}
+      ${kpi(T('d.revM'), 'trending', money(revM), T('d.revY') + ': ' + money(revY), revM ? 'up' : 'flat')}
+      ${kpi(T('d.subs'), 'card', fmtNum(DBA.all('subscriptions').filter(s => s.status === 'active').length), T('d.pro') + ': ' + fmtNum(users.filter(u => (u.plan || 'free') !== 'free').length))}
+      ${kpi(T('d.credits'), 'coins', fmtNum(creditsUsed), T('d.succRate') + ': ' + (gens ? '100%' : '—'))}
+      ${kpi(T('d.costs'), 'server', money(genCost), CFG.data.ai.costPerGen ? '' : T('c.pending'), 'flat')}
+      ${kpi('Failed generations', 'alert', badge(T('c.pending'), 'b-warn'), T('ai.notrack'), 'flat')}
+    </div>
+    <div class="grid g3 mt">
+      <div class="card chart-card"><div class="chart-title">${ico('trending')} ${T('d.growth')}</div>${lineChart(growth, 300, 130)}</div>
+      <div class="card chart-card"><div class="chart-title">${ico('card')} ${T('d.rev6')}</div>${barChart(rev6, 130)}</div>
+      <div class="card chart-card"><div class="chart-title">${ico('zap')} ${T('d.gen7')}</div>${barChart(gen7, 130)}</div>
+    </div>
+    <div class="grid g3 mt">
+      <div class="card"><div class="card-h"><h3>${T('d.plans')}</h3></div>${donut(planSegs)}</div>
+      <div class="card"><div class="card-h"><h3>${T('d.recentU')}</h3></div>
+        ${users.slice().sort((a, b) => b.createdAt > a.createdAt ? 1 : -1).slice(0, 5).map(u => `
+          <div class="hl-row"><div class="hi">${esc((u.name.fa || '?').slice(0, 1))}</div>
+          <div style="flex:1;min-width:0"><b class="small">${esc(u.name.fa)}</b><p>${esc(u.email)}</p></div>
+          <span class="muted small">${fmtDate(u.createdAt)}</span></div>`).join('') || emptyState('users')}</div>
+      <div class="card"><div class="card-h"><h3>${T('d.health')}</h3></div>
+        ${healthRows.map(r => `<div class="kv"><span class="k">${esc(r.n)}</span><span>${badge(r.v, r.ok ? 'b-ok' : 'b-warn')}</span></div>`).join('')}
+        <div class="card-h" style="margin:14px 0 6px"><h3 class="small">${T('d.activities')}</h3></div>
+        ${DBA.all('auditLogs').slice(-6).reverse().map(l => `<div class="hl-row"><div class="hi">${ico('history')}</div>
+          <div style="flex:1;min-width:0"><b class="small">${esc(l.action)}</b><p>${uName(l.actorId)} · ${esc(l.target || '')}</p></div>
+          <span class="muted small">${fmtDate(l.ts, true)}</span></div>`).join('') || '<p class="muted small">—</p>'}</div>
+    </div>`;
+}
+function exportDashReport() {
+  const rows = DBA.all('payments').map(p => { const u = DBA.find('users', p.userId); return { ref: p.ref, user: u ? u.email : '—', kind: p.kind || p.plan, amount: p.amount, status: p.status, ts: p.ts }; });
+  download('hairvision-report-' + new Date().toISOString().slice(0, 10) + '.csv', toCsv(rows, [
+    { key: 'ref', label: 'ref' }, { key: 'user', label: 'user' }, { key: 'kind', label: 'kind' },
+    { key: 'amount', label: 'amount' }, { key: 'status', label: 'status' }, { key: 'ts', label: 'date' }
+  ]), 'text/csv');
+  audit('export_report', 'payments', { rows: rows.length });
+}
+
+/* ============================================================
+   MODULE: Users
+   ============================================================ */
+const US = { q: '', role: 'all', plan: 'all', status: 'all', page: 1 };
+function modUsers() {
+  const users = DBA.all('users');
+  const f = users.filter(u =>
+    (US.q === '' || (u.email + ' ' + u.name.fa + ' ' + u.name.en).toLowerCase().includes(US.q.toLowerCase())) &&
+    (US.role === 'all' || u.roles.includes(US.role)) &&
+    (US.plan === 'all' || (u.plan || 'free') === US.plan) &&
+    (US.status === 'all' || u.status === US.status));
+  const per = 9, pages = Math.max(1, Math.ceil(f.length / per));
+  US.page = clampN(US.page, 1, pages);
+  const rows = f.slice((US.page - 1) * per, US.page * per);
+  const lastAct = u => {
+    const t = Math.max(0, ...DBA.all('aiUsage').filter(x => x.userId === u.id).map(x => +new Date(x.ts)), ...DBA.all('payments').filter(x => x.userId === u.id).map(x => +new Date(x.ts)));
+    return t ? fmtDate(new Date(t).toISOString()) : '—';
+  };
+  $id('view').innerHTML = `
+    ${pageHead(T('m.users'), fmtNum(f.length) + ' / ' + fmtNum(users.length) + ' ' + T('misc.rows'))}
+    <div class="card">
+      <div class="row wrap mb" style="gap:8px">
+        <input class="input" style="flex:1;min-width:180px" placeholder="${T('c.search')}" value="${esc(US.q)}" oninput="US.q=this.value;US.page=1;modUsers()">
+        <select class="select" style="width:auto" onchange="US.role=this.value;US.page=1;modUsers()">
+          <option value="all">${T('u.roles')}: ${T('c.all')}</option>${STAFF_ROLES.map(r => `<option value="${r}" ${US.role === r ? 'selected' : ''}>${roleLabel(r)}</option>`).join('')}
+        </select>
+        <select class="select" style="width:auto" onchange="US.plan=this.value;US.page=1;modUsers()">
+          <option value="all">${T('u.plan')}: ${T('c.all')}</option>${['free', 'pro', 'barber', 'salon'].map(p => `<option value="${p}" ${US.plan === p ? 'selected' : ''}>${p}</option>`).join('')}
+        </select>
+        <select class="select" style="width:auto" onchange="US.status=this.value;US.page=1;modUsers()">
+          ${['all', 'active', 'suspended'].map(s => `<option value="${s}" ${US.status === s ? 'selected' : ''}>${s === 'all' ? T('c.all') : s === 'active' ? T('u.active') : T('u.suspended')}</option>`).join('')}
+        </select>
+      </div>
+      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>
+        <th>${T('c.name')}</th><th>${T('u.email')}</th><th>${T('u.plan')}</th><th>${T('u.roles')}</th><th>${T('u.credits')}</th><th>${T('c.status')}</th><th>${T('u.last')}</th><th>${T('c.actions')}</th>
+      </tr></thead><tbody>
+      ${rows.map(u => `<tr>
+        <td><b>${esc(u.name.fa)}</b></td><td class="small mono">${esc(u.email)}</td>
+        <td>${badge(u.plan || 'free', 'b-accent')}</td>
+        <td>${userRoles(u).length ? userRoles(u).map(r => badge(roleLabel(r), 'b-info')).join(' ') : '<span class="muted small">—</span>'}</td>
+        <td>${fmtNum(u.creditBalance || 0)}</td>
+        <td>${u.status === 'active' ? badge(T('u.active'), 'b-ok') : badge(T('u.suspended'), 'b-err')}</td>
+        <td class="small muted">${lastAct(u)}</td>
+        <td><div class="acts">
+          <button class="iconbtn" title="${T('u.detail')}" onclick="userDetail('${u.id}')">${ico('eye')}</button>
+          ${u.status === 'active' ? `<button class="iconbtn" title="${T('u.suspend')}" onclick="userToggle('${u.id}','suspended')">${ico('x')}</button>`
+            : `<button class="iconbtn" title="${T('u.activate')}" onclick="userToggle('${u.id}','active')">${ico('check')}</button>`}
+        </div></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row between mt"><span class="muted small">${fmtNum(US.page)} / ${fmtNum(pages)}</span>
+        <div class="row" style="gap:6px">
+          <button class="btn btn-outline btn-sm" ${US.page <= 1 ? 'disabled' : ''} onclick="US.page--;modUsers()">‹</button>
+          <button class="btn btn-outline btn-sm" ${US.page >= pages ? 'disabled' : ''} onclick="US.page++;modUsers()">›</button>
+        </div></div>` : emptyState('users')}
+    </div>`;
+}
+function userToggle(id, status) {
+  const u = DBA.find('users', id);
+  const yes = () => { DBA.update('users', id, { status }); audit(status === 'suspended' ? 'suspend_user' : 'activate_user', u.email, {}); renderNav(); modUsers(); toast('ok', T('g.saved')); };
+  if (status === 'suspended') confirmDlg(`${T('u.suspend')}: ${u.email}؟`, yes, { yes: T('u.suspend') }); else yes();
+}
+function userDetail(id) {
+  const u = DBA.find('users', id); if (!u) return;
+  const gens = DBA.all('aiUsage').filter(x => x.userId === id).slice(-10).reverse();
+  const pays = DBA.all('payments').filter(x => x.userId === id).slice(-10).reverse();
+  const self = S.user.id === id;
+  openModal(T('u.detail') + ' — ' + esc(u.name.fa), `
+    <div class="kv"><span class="k">${T('u.email')}</span><span class="mono small">${esc(u.email)}</span></div>
+    <div class="kv"><span class="k">${T('u.plan')}</span><span>${badge(u.plan || 'free', 'b-accent')}</span></div>
+    <div class="kv"><span class="k">${T('u.credits')}</span><span>${fmtNum(u.creditBalance || 0)}</span></div>
+    <div class="kv"><span class="k">${T('u.created')}</span><span>${fmtDate(u.createdAt)}</span></div>
+    <div class="kv"><span class="k">${T('u.roles')}</span><span>${userRoles(u).map(r => badge(roleLabel(r), 'b-info')).join(' ') || '<span class="muted small">customer</span>'}</span></div>
+    <div class="card card-flat mt">
+      <b class="small">${T('u.grant')}</b>
+      ${self ? `<p class="muted small mt">${T('u.lockSelf')}</p>` : `
+      <div class="row wrap mt" style="gap:6px">${STAFF_ROLES.map(r => u.roles.includes(r)
+        ? `<button class="chip" onclick="userRevokeRole('${id}','${r}')">${roleLabel(r)} ✕</button>`
+        : `<button class="chip active" onclick="userGrantRole('${id}','${r}')">+ ${roleLabel(r)}</button>`).join('')}</div>`}
+    </div>
+    <div class="card card-flat mt">
+      <b class="small">${T('u.adjust')}</b>
+      <div class="row mt wrap" style="gap:8px">
+        <input class="input" id="uCred" type="number" style="width:110px" placeholder="${T('u.delta')}">
+        <input class="input" id="uCredR" style="flex:1;min-width:140px" placeholder="${T('c.reason')}">
+        <button class="btn btn-primary btn-sm" onclick="userAdjustCredits('${id}')">${T('c.save')}</button>
+      </div>
+    </div>
+    <b class="small mt" style="display:block">${T('u.hist')}</b>
+    <div class="tbl-wrap mt"><table class="tbl" style="min-width:420px"><thead><tr><th>${T('c.type')}</th><th>provider</th><th>${T('c.date')}</th></tr></thead>
+      <tbody>${gens.map(g => `<tr><td>${badge(g.kind, g.kind === 'scan' ? 'b-info' : 'b-accent')}</td><td class="small mono">${esc(g.provider || '—')}</td><td class="small">${fmtDate(g.ts, true)}</td></tr>`).join('') || `<tr><td colspan="3" class="muted small">—</td></tr>`}</tbody></table></div>
+    <b class="small mt" style="display:block">${T('u.pays')}</b>
+    <div class="tbl-wrap mt"><table class="tbl" style="min-width:420px"><thead><tr><th>${T('pay.ref') || 'ref'}</th><th>${T('c.price')}</th><th>${T('c.status')}</th></tr></thead>
+      <tbody>${pays.map(p => `<tr><td class="small mono">${esc(p.ref)}</td><td>${money(p.amount)}</td><td>${statusBadge(p.status)}</td></tr>`).join('') || `<tr><td colspan="3" class="muted small">—</td></tr>`}</tbody></table></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.close')}</button>`);
+}
+function userGrantRole(id, r) {
+  const u = DBA.find('users', id); if (S.user.id === id) return toast('warn', T('u.lockSelf'));
+  if (!u.roles.includes(r)) { DBA.update('users', id, { roles: u.roles.concat([r]) }); audit('grant_role', u.email, { role: r }); userDetail(id); renderNav(); toast('ok', T('g.saved')); }
+}
+function userRevokeRole(id, r) {
+  const u = DBA.find('users', id); if (S.user.id === id) return toast('warn', T('u.lockSelf'));
+  DBA.update('users', id, { roles: u.roles.filter(x => x !== r) }); audit('revoke_role', u.email, { role: r }); userDetail(id); renderNav(); toast('ok', T('g.saved'));
+}
+function userAdjustCredits(id) {
+  const d = parseInt($id('uCred').value, 10);
+  const reason = ($id('uCredR').value || '').trim();
+  if (!isFinite(d) || d === 0) return toast('warn', T('u.delta'));
+  const u = DBA.find('users', id);
+  const nb = Math.max(0, (u.creditBalance || 0) + d);
+  DBA.update('users', id, { creditBalance: nb });
+  pushLedger(id, nb - (u.creditBalance || 0), 'admin_adjust', reason || 'admin', S.user.id);
+  notifyUser(id, T('cr.adjust'), `${d > 0 ? '+' : ''}${fmtNum(d)}`);
+  audit('adjust_credits', u.email, { delta: d, balance: nb });
+  userDetail(id); toast('ok', T('g.saved'));
+}
+
+/* ============================================================
+   MODULE: Hairstyles (catalog snapshot + custom + overrides)
+   ============================================================ */
+const HS = { q: '', gender: 'all', page: 1 };
+function effStyle(h) {
+  const o = CFG.data.styleOverrides[h.id] || {};
+  return Object.assign({}, h, {
+    name: Object.assign({}, h.name, o.name || {}),
+    featured: o.featured != null ? o.featured : !!h.featured,
+    premium: o.premium != null ? o.premium : !!h.premium,
+    enabled: o.enabled !== false
+  });
+}
+function modStyles() {
+  const snap = DBA.all('catalogSnapshot'), custom = DBA.all('customHairstyles');
+  const all = snap.concat(custom.map(c => Object.assign({ custom: true }, c))).map(effStyle);
+  const f = all.filter(h =>
+    (HS.q === '' || Object.values(h.name).join(' ').toLowerCase().includes(HS.q.toLowerCase())) &&
+    (HS.gender === 'all' || h.gender === HS.gender));
+  const per = 12, pages = Math.max(1, Math.ceil(f.length / per));
+  HS.page = clampN(HS.page, 1, pages);
+  const rows = f.sort((a, b) => (b.popularity || 0) - (a.popularity || 0)).slice((HS.page - 1) * per, HS.page * per);
+  const gLbl = g => T('g.' + g) || g;
+  $id('view').innerHTML = `
+    ${pageHead(T('m.styles'), fmtNum(all.length) + ' · ' + fmtNum(all.filter(h => !h.enabled).length) + ' ' + T('c.disabled'),
+      `<button class="btn btn-primary btn-sm" onclick="styleForm(null)">${ico('plus')} ${T('c.add')}</button>`)}
+    ${!snap.length ? `<div class="note warn mb">${ico('alert')}<div>${T('s.sync')}</div></div>` : ''}
+    <div class="card">
+      <div class="row wrap mb" style="gap:8px">
+        <input class="input" style="flex:1;min-width:180px" placeholder="${T('c.search')}" value="${esc(HS.q)}" oninput="HS.q=this.value;HS.page=1;modStyles()">
+        ${['all', 'm', 'w', 'u'].map(g => `<button class="chip ${HS.gender === g ? 'active' : ''}" onclick="HS.gender='${g}';HS.page=1;modStyles()">${g === 'all' ? T('c.all') : gLbl(g)}</button>`).join('')}
+      </div>
+      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>
+        <th>${T('c.name')}</th><th>${T('s.gender')}</th><th>${T('s.cat')}</th><th>${T('s.pop')}</th><th>${T('c.status')}</th><th>${T('c.actions')}</th>
+      </tr></thead><tbody>
+      ${rows.map(h => `<tr>
+        <td><b>${esc(h.name[S.lang] || h.name.en)}</b>${h.custom ? ' ' + badge(T('s.custom'), 'b-info') : ''}${h.featured ? ' ' + badge('★', 'b-warn') : ''}${h.premium ? ' ' + badge('PRO', 'b-accent') : ''}</td>
+        <td class="small">${gLbl(h.gender)}</td><td class="small">${esc(h.category)}</td><td>${fmtNum(h.popularity || 0)}</td>
+        <td>${h.enabled ? badge(T('c.enabled'), 'b-ok') : badge(T('c.disabled'), 'b-err')}</td>
+        <td><div class="acts">
+          <button class="iconbtn" title="${T('c.edit')}" onclick="styleForm('${h.id}')">${ico('edit')}</button>
+          ${h.custom ? `<button class="iconbtn" title="${T('c.delete')}" onclick="styleDelete('${h.id}')">${ico('trash')}</button>` : `<button class="iconbtn" title="${T('c.rollback')}" onclick="styleReset('${h.id}')">${ico('refresh')}</button>`}
+        </div></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row between mt"><span class="muted small">${fmtNum(HS.page)} / ${fmtNum(pages)}</span>
+        <div class="row" style="gap:6px">
+          <button class="btn btn-outline btn-sm" ${HS.page <= 1 ? 'disabled' : ''} onclick="HS.page--;modStyles()">‹</button>
+          <button class="btn btn-outline btn-sm" ${HS.page >= pages ? 'disabled' : ''} onclick="HS.page++;modStyles()">›</button>
+        </div></div>` : emptyState('scissors')}
+    </div>`;
+}
+function styleForm(id) {
+  const h = id ? DBA.all('catalogSnapshot').concat(DBA.all('customHairstyles').map(c => Object.assign({ custom: true }, c))).find(x => x.id === id) : null;
+  const o = id ? (CFG.data.styleOverrides[id] || {}) : {};
+  const name = h ? Object.assign({}, h.name, o.name || {}) : { fa: '', en: '', ar: '' };
+  openModal(id ? T('c.edit') : T('c.add'), `
+    <div class="form-grid">
+      <div class="field"><label>${T('s.nameFa')}</label><input class="input" id="sfFa" value="${esc(name.fa)}"></div>
+      <div class="field"><label>${T('s.nameEn')}</label><input class="input" id="sfEn" value="${esc(name.en)}" dir="ltr"></div>
+      <div class="field"><label>${T('s.nameAr')}</label><input class="input" id="sfAr" value="${esc(name.ar)}"></div>
+      ${!h ? `
+      <div class="field"><label>${T('s.gender')}</label><select class="select" id="sfGender"><option value="m">${T('g.m')}</option><option value="w">${T('g.w')}</option><option value="u" selected>${T('g.u')}</option></select></div>
+      <div class="field"><label>${T('s.cat')}</label><select class="select" id="sfCat">${['modern', 'classic', 'fade', 'curly', 'long', 'bob', 'pixie', 'layers', 'bangs', 'updo', 'unisex'].map(c => `<option value="${c}">${c}</option>`).join('')}</select></div>
+      <div class="field"><label>${T('s.len')}</label><select class="select" id="sfLen">${['veryShort', 'short', 'medium', 'long'].map(c => `<option value="${c}">${c}</option>`).join('')}</select></div>
+      <div class="field"><label>${T('s.pop')} 0-100</label><input class="input" id="sfPop" type="number" value="50" min="0" max="100"></div>` : `
+      <div class="field"><label>${T('s.pop')}</label><span>${fmtNum(h.popularity || 0)}</span></div>`}
+    </div>
+    <div class="row wrap mt" style="gap:18px">
+      <label class="row" style="gap:8px;cursor:pointer"><button type="button" class="switch ${o.featured || h && h.featured ? 'on' : ''}" id="sfFeat" onclick="this.classList.toggle('on')"></button><span class="small b">${T('s.featured')}</span></label>
+      <label class="row" style="gap:8px;cursor:pointer"><button type="button" class="switch ${o.premium || h && h.premium ? 'on' : ''}" id="sfPrem" onclick="this.classList.toggle('on')"></button><span class="small b">${T('s.premium')}</span></label>
+      <label class="row" style="gap:8px;cursor:pointer"><button type="button" class="switch ${o.enabled !== false ? 'on' : ''}" id="sfEn" onclick="this.classList.toggle('on')"></button><span class="small b">${T('s.enabled')}</span></label>
+    </div>
+    <div class="note info mt">${ico('info')}<div>${T('sec.hint')}</div></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-primary" id="sfGo">${T('c.save')}</button>`);
+  $id('sfGo').onclick = () => {
+    const names = {};
+    ['fa', 'en', 'ar'].forEach(k => { const v = $id('sf' + k[0].toUpperCase() + k.slice(1)).value.trim(); if (v && (!h || v !== (h.name[k] || ''))) names[k] = v; });
+    const flags = { featured: $id('sfFeat').classList.contains('on'), premium: $id('sfPrem').classList.contains('on'), enabled: $id('sfEn').classList.contains('on') };
+    if (id) {
+      const cur = CFG.data.styleOverrides[id] || {};
+      const next = Object.assign({}, cur);
+      if (Object.keys(names).length) next.name = Object.assign({}, cur.name || {}, names);
+      next.featured = flags.featured; next.premium = flags.premium; next.enabled = flags.enabled;
+      if (!h) return;
+      CFG.data.styleOverrides[id] = next;
+      if (h.custom) DBA.update('customHairstyles', id, { featured: flags.featured, premium: flags.premium });
+      CFG.save(); audit('update_style', id, next); closeModal(); modStyles(); toast('ok', T('g.saved'));
+    } else {
+      if (!names.fa && !names.en) return toast('warn', T('c.name'));
+      const row = {
+        id: 'hs_c' + uid().slice(3, 9),
+        name: { fa: names.fa || names.en, en: names.en || names.fa, ar: names.ar || names.en || names.fa },
+        gender: $id('sfGender').value, category: $id('sfCat').value, length: $id('sfLen').value,
+        maintenance: 3, difficulty: 3, popularity: clampN(parseInt($id('sfPop').value, 10) || 50, 0, 100),
+        shapes: { oval: .7, round: .7, square: .7, rectangle: .7, heart: .7, diamond: .7, oblong: .7 },
+        hairTypes: ['straight', 'wavy'], tags: [], minutes: 40,
+        desc: { fa: '', en: '', ar: '' }, tip: { fa: '', en: '', ar: '' },
+        barberInstr: { fa: '', en: '', ar: '' },
+        featured: flags.featured, premium: flags.premium
+      };
+      DBA.insert('customHairstyles', row);
+      CFG.data.styleOverrides[row.id] = { enabled: flags.enabled };
+      CFG.save(); audit('create_style', row.id, { name: row.name.en }); closeModal(); modStyles(); toast('ok', T('g.saved'));
+    }
+  };
+}
+function styleReset(id) {
+  delete CFG.data.styleOverrides[id];
+  CFG.save(); audit('reset_style_override', id, {}); modStyles(); toast('ok', T('g.saved'));
+}
+function styleDelete(id) {
+  const h = DBA.find('customHairstyles', id); if (!h) return;
+  confirmDlg(`${T('c.delete')}: ${h.name.fa}؟`, () => {
+    DBA.data.customHairstyles = DBA.data.customHairstyles.filter(x => x.id !== id);
+    delete CFG.data.styleOverrides[id];
+    DBA.save(); CFG.save(); audit('delete_style', id, { name: h.name.en }); modStyles(); toast('ok', T('g.saved'));
+  }, { yes: T('c.delete') });
+}
+
+/* ============================================================
+   MODULE: Categories
+   ============================================================ */
+function modCats() {
+  const snap = DBA.all('catalogSnapshot');
+  const used = {};
+  snap.concat(DBA.all('customHairstyles')).forEach(h => { used[h.category] = (used[h.category] || 0) + 1; });
+  const keys = Object.keys(used).sort();
+  $id('view').innerHTML = `
+    ${pageHead(T('m.cats'), fmtNum(keys.length) + ' ' + T('misc.rows'),
+      `<button class="btn btn-primary btn-sm" onclick="catForm()">${ico('plus')} ${T('c.add')}</button>`)}
+    <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>key</th><th>Persian</th><th>English</th><th>${T('m.styles')}</th><th>${T('c.actions')}</th></tr></thead>
+      <tbody>${keys.map(k => {
+        const lbl = CFG.data.catLabels[k] || {};
+        return `<tr><td class="mono small">${esc(k)}</td><td>${esc(lbl.fa || '—')}</td><td>${esc(lbl.en || '—')}</td><td>${fmtNum(used[k])}</td>
+        <td><div class="acts"><button class="iconbtn" onclick="catForm('${k}')">${ico('edit')}</button>
+        ${CFG.data.catLabels[k] ? `<button class="iconbtn" onclick="catReset('${k}')">${ico('refresh')}</button>` : ''}</div></td></tr>`;
+      }).join('')}</tbody></table></div>
+      <div class="note info mt">${ico('info')}<div>${T('sec.hint')}</div></div></div>`;
+}
+function catForm(key) {
+  const lbl = key ? (CFG.data.catLabels[key] || {}) : {};
+  openModal(key ? T('c.edit') : T('c.add'), `
+    ${key ? '' : `<div class="field"><label>key (slug)</label><input class="input" id="cfKey" dir="ltr" placeholder="e.g. wedding"></div>`}
+    <div class="form-grid mt">
+      <div class="field"><label>Persian</label><input class="input" id="cfFa" value="${esc(lbl.fa || '')}"></div>
+      <div class="field"><label>English</label><input class="input" id="cfEn" value="${esc(lbl.en || '')}" dir="ltr"></div>
+    </div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-primary" id="cfGo">${T('c.save')}</button>`);
+  $id('cfGo').onclick = () => {
+    const k = key || ($id('cfKey').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, ''));
+    if (!k) return toast('warn', 'key');
+    CFG.data.catLabels[k] = { fa: $id('cfFa').value.trim(), en: $id('cfEn').value.trim() };
+    CFG.save(); audit('update_category', k, CFG.data.catLabels[k]); closeModal(); modCats(); toast('ok', T('g.saved'));
+  };
+}
+function catReset(k) { delete CFG.data.catLabels[k]; CFG.save(); audit('reset_category', k, {}); modCats(); toast('ok', T('g.saved')); }
+</script>
+<script>
+/* ============================================================
+   MODULE: Banners
+   ============================================================ */
+const BANNER_STYLES = [
+  { id: 'gold', css: 'linear-gradient(135deg,#b45309,#f59e0b)' }, { id: 'violet', css: 'linear-gradient(135deg,#6941c6,#b9a1f5)' },
+  { id: 'rose', css: 'linear-gradient(135deg,#be185d,#f2a6c7)' }, { id: 'night', css: 'linear-gradient(135deg,#0f172a,#475569)' },
+  { id: 'teal', css: 'linear-gradient(135deg,#0f766e,#2dd4bf)' }
+];
+const APP_TARGETS = ['scanner', 'gallery', 'pricing', 'how-it-works', 'faq', 'register'];
+function modBanners() {
+  const bs = CFG.data.banners.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  $id('view').innerHTML = `
+    ${pageHead(T('m.banners'), fmtNum(bs.length) + ' ' + T('misc.rows'),
+      `<button class="btn btn-primary btn-sm" onclick="bannerForm()">${ico('plus')} ${T('b.new')}</button>`)}
+    ${bs.length ? bs.map(b => {
+      const style = BANNER_STYLES.find(s => s.id === b.style) || BANNER_STYLES[0];
+      const live = b.enabled && (!b.startAt || new Date(b.startAt) <= new Date()) && (!b.endAt || new Date(b.endAt) >= new Date());
+      return `<div class="card mb">
+        <div class="row between mb wrap">
+          <div class="row"><b>${esc(b.title)}</b>${live ? badge(T('c.enabled'), 'b-ok') : badge(T('c.disabled'), 'b-muted')}
+            ${b.startAt || b.endAt ? `<span class="muted small">${b.startAt ? fmtDate(b.startAt) : '…'} → ${b.endAt ? fmtDate(b.endAt) : '…'}</span>` : ''}</div>
+          <div class="row" style="gap:6px">
+            <button class="switch ${b.enabled ? 'on' : ''}" onclick="bannerToggle('${b.id}')" aria-label="toggle"></button>
+            <button class="iconbtn" onclick="bannerForm('${b.id}')">${ico('edit')}</button>
+            <button class="iconbtn" onclick="bannerMove('${b.id}',-1)">${ico('arrowU')}</button>
+            <button class="iconbtn" onclick="bannerMove('${b.id}',1)">${ico('arrowD')}</button>
+            <button class="iconbtn" onclick="bannerDelete('${b.id}')">${ico('trash')}</button>
+          </div></div>
+        <div class="banner-prev" style="background:${esc(b.url ? 'url(' + esc(b.url) + ') center/cover' : style.css)}">
+          <b>${esc(b.title)}</b><span>${esc(b.sub || '')}</span><span class="bcta">${esc(b.cta || '')} →</span>
+        </div></div>`;
+    }).join('') : emptyState('image')}
+    <div class="note info">${ico('info')}<div>${T('sec.hint')}</div></div>`;
+}
+function bannerToggle(id) { const b = CFG.data.banners.find(x => x.id === id); b.enabled = !b.enabled; CFG.save(); audit('toggle_banner', id, { enabled: b.enabled }); modBanners(); }
+function bannerMove(id, dir) {
+  const bs = CFG.data.banners.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  const i = bs.findIndex(x => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= bs.length) return;
+  const tmp = bs[i].order; bs[i].order = bs[j].order; bs[j].order = tmp;
+  CFG.save(); audit('reorder_banners', id, { dir }); modBanners();
+}
+function bannerDelete(id) {
+  confirmDlg(T('c.delete') + '?', () => {
+    CFG.data.banners = CFG.data.banners.filter(x => x.id !== id);
+    CFG.save(); audit('delete_banner', id, {}); modBanners(); toast('ok', T('g.saved'));
+  }, { yes: T('c.delete') });
+}
+function bannerForm(id) {
+  const b = id ? CFG.data.banners.find(x => x.id === id) : { title: '', sub: '', cta: T('c.publish'), target: 'scanner', style: 'gold', url: '', enabled: true, startAt: '', endAt: '' };
+  openModal(id ? T('c.edit') : T('b.new'), `
+    <div class="form-grid">
+      <div class="field full"><label>${T('b.title')}</label><input class="input" id="bfT" value="${esc(b.title)}"></div>
+      <div class="field full"><label>${T('b.sub')}</label><input class="input" id="bfS" value="${esc(b.sub || '')}"></div>
+      <div class="field"><label>${T('b.cta')}</label><input class="input" id="bfC" value="${esc(b.cta || '')}"></div>
+      <div class="field"><label>${T('b.target')}</label><select class="select" id="bfTarget">${APP_TARGETS.map(t => `<option value="${t}" ${b.target === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>${T('b.style')}</label><select class="select" id="bfStyle">${BANNER_STYLES.map(s => `<option value="${s.id}" ${b.style === s.id ? 'selected' : ''}>${s.id}</option>`).join('')}</select></div>
+      <div class="field"><label>Image URL</label><input class="input" id="bfUrl" value="${esc(b.url || '')}" dir="ltr" placeholder="https://…"></div>
+      <div class="field"><label>${T('b.start')}</label><input class="input" id="bfStart" type="date" value="${b.startAt ? b.startAt.slice(0, 10) : ''}"></div>
+      <div class="field"><label>${T('b.end')}</label><input class="input" id="bfEnd" type="date" value="${b.endAt ? b.endAt.slice(0, 10) : ''}"></div>
+    </div>
+    <b class="small mt" style="display:block">${T('b.preview')}</b>
+    <div class="banner-prev mt" id="bfPrev"></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-primary" id="bfGo">${T('c.save')}</button>`);
+  const updPrev = () => {
+    const st = BANNER_STYLES.find(s => s.id === $id('bfStyle').value) || BANNER_STYLES[0];
+    const u = $id('bfUrl').value.trim();
+    $id('bfPrev').style.background = u ? 'url(' + u + ') center/cover' : st.css;
+    $id('bfPrev').innerHTML = `<b>${esc($id('bfT').value)}</b><span>${esc($id('bfS').value)}</span><span class="bcta">${esc($id('bfC').value)} →</span>`;
+  };
+  ['bfT', 'bfS', 'bfC', 'bfStyle', 'bfUrl'].forEach(i => $id(i).addEventListener('input', updPrev));
+  updPrev();
+  $id('bfGo').onclick = () => {
+    const title = $id('bfT').value.trim();
+    if (!title) return toast('warn', T('b.title'));
+    const rec = { title, sub: $id('bfS').value.trim(), cta: $id('bfC').value.trim() || T('c.publish'), target: $id('bfTarget').value, style: $id('bfStyle').value, url: $id('bfUrl').value.trim(), enabled: true,
+      startAt: $id('bfStart').value ? new Date($id('bfStart').value).toISOString() : null, endAt: $id('bfEnd').value ? new Date($id('bfEnd').value + 'T23:59:59').toISOString() : null };
+    if (id) { Object.assign(CFG.data.banners.find(x => x.id === id), rec); audit('update_banner', id, {}); }
+    else { rec.id = uid(); rec.order = CFG.data.banners.length; CFG.data.banners.push(rec); audit('create_banner', rec.id, { title }); }
+    CFG.save(); closeModal(); modBanners(); toast('ok', T('g.saved'));
+  };
+}
+
+/* ============================================================
+   MODULE: Home sections
+   ============================================================ */
+const SECTION_NAMES = { hero: 'Hero', banners: 'Banners', popular: 'Trending', how: 'How it works', cta: 'CTA' };
+function modSections() {
+  const secs = CFG.data.sections;
+  $id('view').innerHTML = `
+    ${pageHead(T('m.sections'), T('sec.hint'),
+      `<button class="btn btn-primary btn-sm" onclick="CFG.publish('sections');modSections()">${ico('send')} ${T('c.publish')}</button>`)}
+    <div class="card">
+      ${secs.map((s, i) => `<div class="hl-row">
+        <div class="order-btns">
+          <button ${i === 0 ? 'disabled' : ''} onclick="sectionMove(${i},-1)">▲</button>
+          <button ${i === secs.length - 1 ? 'disabled' : ''} onclick="sectionMove(${i},1)">▼</button>
+        </div>
+        <div style="flex:1"><b>${esc(SECTION_NAMES[s.key] || s.key)}</b>
+          ${['popular', 'how'].includes(s.key) ? `<input class="input small mt" style="max-width:320px;padding:7px 10px" placeholder="${T('sec.title')}" value="${esc(s.title || '')}" onchange="sectionTitle('${s.key}',this.value)">` : ''}
+        </div>
+        <span class="muted small mono">${fmtNum(i + 1)}</span>
+        <button class="switch ${s.visible ? 'on' : ''}" onclick="sectionToggle('${s.key}')" aria-label="toggle"></button>
+      </div>`).join('')}
+    </div>`;
+}
+function sectionMove(i, d) { const s = CFG.data.sections, j = i + d; if (j < 0 || j >= s.length) return; [s[i], s[j]] = [s[j], s[i]]; CFG.save(); audit('reorder_sections', s[i].key, {}); modSections(); }
+function sectionToggle(key) { const s = CFG.data.sections.find(x => x.key === key); s.visible = !s.visible; CFG.save(); audit('toggle_section', key, { visible: s.visible }); modSections(); }
+function sectionTitle(key, v) { const s = CFG.data.sections.find(x => x.key === key); s.title = v || null; CFG.save(); }
+
+/* ============================================================
+   MODULE: AI engine
+   ============================================================ */
+const AI_PRESETS = {
+  none:      { label: '—', base: '', img: '', chat: '', kind: 'none' },
+  openai:    { label: 'OpenAI', base: 'https://api.openai.com/v1', img: 'gpt-image-2.6-sunburst', chat: 'gpt-6.2-sol', kind: 'image' },
+  gemini:    { label: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta', img: 'gemini-nano-banana-3', chat: 'gemini-3.8-flash', kind: 'image' },
+  anthropic: { label: 'Anthropic Claude', base: 'https://api.anthropic.com/v1', img: '', chat: 'claude-sonnet-5-6', kind: 'text' },
+  custom:    { label: T('ai.custom'), base: '', img: '', chat: '', kind: 'image' }
+};
+function modAi() {
+  const ai = CFG.data.ai, usage = DBA.all('aiUsage');
+  const gen7 = [];
+  for (let i = 6; i >= 0; i--) { const s = dayStart(i).getTime(); gen7.push({ label: fmtDate(new Date(s).toISOString()).slice(0, 5), value: usage.filter(u => +new Date(u.ts) >= s && +new Date(u.ts) < s + dayMs).length }); }
+  const prov = AI_PRESETS[ai.provider] ? ai.provider : (ai.baseUrl ? 'custom' : 'none');
+  const configured = !!(ai.baseUrl && ai.key);
+  const opts = Object.keys(AI_PRESETS).map(k => `<option value="${k}" ${prov === k ? 'selected' : ''}>${esc(AI_PRESETS[k].label)}</option>`).join('');
+  $id('view').innerHTML = `
+    ${pageHead(T('m.ai'), configured ? T('ai.configured') : T('c.pending'))}
+    <div class="grid g2">
+      <div class="card"><div class="card-h"><h3>${T('m.ai')}</h3>${badge(configured ? T('ai.configured') : T('c.pending'), configured ? 'b-ok' : 'b-warn')}</div>
+        <div class="form-grid">
+          <div class="field full"><label>${T('ai.provider')}</label>
+            <select class="input" id="aiProv" dir="ltr" onchange="aiProvChanged()">${opts}</select></div>
+          <div class="field full"><label>${T('ai.base')}</label><input class="input" id="aiBase" value="${esc(ai.baseUrl)}" dir="ltr" placeholder="https://api.openai.com/v1"></div>
+          <div class="field"><label>${T('ai.imgModel')}</label><input class="input" id="aiImgModel" value="${esc(ai.imgModel || '')}" dir="ltr" placeholder="gpt-image-2.6-sunburst"></div>
+          <div class="field"><label>${T('ai.chatModel')}</label><input class="input" id="aiChatModel" value="${esc(ai.chatModel || '')}" dir="ltr" placeholder="gpt-6.2-sol"></div>
+          <div class="field"><label>${T('ai.key')}</label><input class="input" id="aiKey" type="password" value="${esc(ai.key)}" dir="ltr" placeholder="sk-…"></div>
+          <div class="field"><label>${T('ai.timeout')}</label><input class="input" id="aiTimeout" type="number" value="${esc(ai.timeoutSec || 60)}"></div>
+          <div class="field"><label>${T('ai.upload')}</label><input class="input" id="aiUpload" type="number" value="${esc(ai.maxUploadMB || 8)}"></div>
+          <div class="field"><label>${T('ai.freeDaily')}</label><input class="input" id="aiFree" type="number" value="${ai.freeScanQuota == null ? '' : ai.freeScanQuota}" placeholder="5"></div>
+          <div class="field"><label>${T('ai.cost')}</label><input class="input" id="aiCost" type="number" value="${ai.costPerGen == null ? '' : ai.costPerGen}" placeholder="0"></div>
+        </div>
+        <div class="note warn mt">${ico('key')}<div>${T('ai.keyHint')}</div></div>
+        <div id="aiTestOut"></div>
+        <div class="mt" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="saveAiCfg()">${T('ai.set')}</button>
+          <button class="btn btn-outline" onclick="aiTestConn()">${ico('zap')} ${T('ai.test')}</button>
+        </div>
+      </div>
+      <div>
+        <div class="card chart-card"><div class="chart-title">${ico('zap')} ${T('d.gen7')}</div>${barChart(gen7, 120)}</div>
+        <div class="card mt"><div class="card-h"><h3>${T('ai.metrics')}</h3></div>
+          <div class="kv"><span class="k">${T('d.gens')}</span><span>${fmtNum(usage.length)}</span></div>
+          <div class="kv"><span class="k">scan</span><span>${fmtNum(usage.filter(u => u.kind === 'scan').length)}</span></div>
+          <div class="kv"><span class="k">tryon</span><span>${fmtNum(usage.filter(u => u.kind === 'tryon').length)}</span></div>
+          <div class="kv"><span class="k">${T('d.succRate')}</span><span>${usage.length ? '100%' : '—'}</span></div>
+          <div class="kv"><span class="k">${T('p.fail')}</span><span>${badge(T('c.pending'), 'b-warn')}</span></div>
+          <div class="note mt">${ico('alert')}<div>${T('ai.notrack')}</div></div>
+        </div>
+      </div>
+    </div>`;
+}
+function saveAiCfg() {
+  const ai = CFG.data.ai;
+  ai.provider = $id('aiProv').value;
+  ai.baseUrl = $id('aiBase').value.trim(); ai.imgModel = $id('aiImgModel').value.trim(); ai.chatModel = $id('aiChatModel').value.trim();
+  ai.model = ai.imgModel; // legacy field kept in sync
+  ai.key = $id('aiKey').value.trim();
+  ai.timeoutSec = clampN(parseInt($id('aiTimeout').value, 10) || 60, 5, 600);
+  ai.maxUploadMB = clampN(parseInt($id('aiUpload').value, 10) || 8, 1, 50);
+  ai.freeScanQuota = $id('aiFree').value === '' ? null : clampN(parseInt($id('aiFree').value, 10) || 5, 0, 1000);
+  ai.costPerGen = $id('aiCost').value === '' ? null : Math.max(0, parseInt($id('aiCost').value, 10) || 0);
+  CFG.save(); audit('update_ai_config', 'hv_admin_cfg_v1', { provider: ai.provider, baseUrl: ai.baseUrl ? 'set' : 'unset', imgModel: ai.imgModel });
+  CFG.publish('ai'); modAi();
+}
+/* provider select → refill base/models from the preset (keeps manual edits) */
+function aiProvChanged() {
+  const k = $id('aiProv').value, pre = AI_PRESETS[k] || AI_PRESETS.none;
+  const b = $id('aiBase'), i = $id('aiImgModel'), c = $id('aiChatModel');
+  const prev = AI_PRESETS[$id('aiProv').dataset.prev || 'none'] || {};
+  if (!b.value.trim() || b.value.trim() === (prev.base || '')) b.value = pre.base;
+  if (!i.value.trim() || i.value.trim() === (prev.img || '')) i.value = pre.img;
+  if (!c.value.trim() || c.value.trim() === (prev.chat || '')) c.value = pre.chat;
+  $id('aiProv').dataset.prev = k;
+  $id('aiTestOut').innerHTML = '';
+}
+/* real connectivity check against the provider's /models endpoint */
+async function aiTestConn() {
+  const out = $id('aiTestOut');
+  out.innerHTML = `<div class="note info mt">${ico('zap')}<div>${esc(T('ai.testing'))}</div></div>`;
+  const k = $id('aiProv').value;
+  const base = ($id('aiBase').value.trim() || (AI_PRESETS[k] || {}).base || '').replace(/\/+$/, '');
+  const key = $id('aiKey').value.trim();
+  if (!base || !key) { out.innerHTML = `<div class="note warn mt">${ico('alert')}<div>${esc(T('ai.testMissing'))}</div></div>`; return; }
+  const hdrs = k === 'anthropic'
+    ? { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }
+    : k === 'gemini' ? { 'x-goog-api-key': key }
+    : { 'Authorization': 'Bearer ' + key };
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 15000);
+    const res = await fetch(base + '/models', { headers: hdrs, signal: ctl.signal });
+    clearTimeout(t);
+    if (res.ok) {
+      let n = '';
+      try { const d = await res.json(); n = (d.data || d.models || []).length; } catch (e) {}
+      out.innerHTML = `<div class="note ok mt">${ico('check')}<div>${esc(T('ai.testOk'))}${n ? ' (' + n + ')' : ''}</div></div>`;
+    } else {
+      out.innerHTML = `<div class="note warn mt">${ico('alert')}<div>${esc(T('ai.testFail'))} — HTTP ${res.status}</div></div>`;
+    }
+  } catch (e) {
+    out.innerHTML = `<div class="note warn mt">${ico('alert')}<div>${esc(T('ai.testNet'))}</div></div>`;
+  }
+}
+
+/* ============================================================
+   MODULE: Plans & payments
+   ============================================================ */
+function modPlans() {
+  const plans = DBA.all('plans'), pays = DBA.all('payments').slice().reverse();
+  const ok = pays.filter(p => p.status === 'success');
+  $id('view').innerHTML = `
+    ${pageHead(T('m.plans'), `${T('p.rev')}: ${money(ok.reduce((s, p) => s + p.amount, 0))} · ${T('p.ok')} ${fmtNum(ok.length)} · ${T('p.fail')} ${fmtNum(pays.length - ok.length)}`,
+      `<button class="btn btn-outline btn-sm" onclick="exportDashReport()">${ico('download')} ${T('c.export')}</button>`)}
+    <div class="grid g4">
+      ${plans.map(p => `<div class="card">
+        <div class="row between"><h3 style="font-size:.95rem">${esc(p.name[S.lang] || p.name.en)}</h3>${badge(p.code, 'b-accent')}</div>
+        <div class="k-v mt">${money(p.price)}</div>
+        <div class="row between mt"><span class="muted small">scans ${fmtNum(p.limits.scans)} · tryon ${fmtNum(p.limits.tryonCredits)} · fav ${fmtNum(p.limits.favorites)}</span></div>
+        <button class="btn btn-outline btn-sm btn-block mt" onclick="planPriceForm('${p.id}')">${ico('edit')} ${T('p.editPrice')}</button>
+      </div>`).join('')}
+    </div>
+    <div class="card mt"><div class="card-h"><h3>${T('p.pays')} (${fmtNum(pays.length)})</h3></div>
+      ${pays.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ref</th><th>${T('c.user')}</th><th>${T('c.type')}</th><th>${T('c.price')}</th><th>card</th><th>${T('c.status')}</th><th>${T('c.date')}</th></tr></thead>
+      <tbody>${pays.slice(0, 40).map(p => { const u = DBA.find('users', p.userId); return `<tr>
+        <td class="small mono">${esc(p.ref)}</td><td>${u ? esc(u.name.fa) : '—'}</td>
+        <td class="small">${esc(p.kind === 'credits' ? '+' + p.credits + ' credit' : (p.plan || '—'))}${p.months === 12 ? ' · 1y' : ''}</td>
+        <td>${money(p.amount)}</td><td class="small mono">${p.cardLast4 ? '••••' + esc(p.cardLast4) : '—'}</td>
+        <td>${statusBadge(p.status)}</td><td class="small muted">${fmtDate(p.ts, true)}</td></tr>`; }).join('')}</tbody></table></div>` : emptyState('card')}
+    </div>`;
+}
+function planPriceForm(id) {
+  const p = DBA.find('plans', id); if (!p) return;
+  openModal(`${T('p.editPrice')} — ${esc(p.name.fa)}`, `
+    <div class="field"><label>${T('p.newPrice')}</label><input class="input" id="ppVal" type="number" value="${p.price}" min="0"></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-primary" id="ppGo">${T('c.save')}</button>`);
+  $id('ppGo').onclick = () => {
+    const v = parseInt($id('ppVal').value, 10);
+    if (!isFinite(v) || v < 0 || v > 100000000) return toast('err', 'invalid');
+    DBA.update('plans', id, { price: v });
+    audit('update_plan_price', p.code, { price: v });
+    closeModal(); modPlans(); toast('ok', T('g.saved'));
+  };
+}
+
+/* ============================================================
+   MODULE: Credits & ledger
+   ============================================================ */
+function pushLedger(userId, delta, type, reason, actorId) {
+  if (!DBA.data) return;
+  if (!DBA.data.creditLedger) DBA.data.creditLedger = [];
+  const u = DBA.find('users', userId);
+  DBA.data.creditLedger.push({ id: uid(), userId, delta, balanceAfter: u ? (u.creditBalance || 0) : null, type, reason: reason || '', actorId: actorId || 'system', ts: nowIso() });
+  DBA.save();
+}
+function notifyUser(userId, title, body) {
+  DBA.insert('notifications', { userId, type: 'system', title: { fa: title, en: title, ar: title }, body: { fa: body || '', en: body || '', ar: body || '' }, read: false, ts: nowIso() });
+}
+function modCredits() {
+  const ledger = (DBA.all('creditLedger') || []).slice().reverse();
+  const cr = CFG.data.credits;
+  $id('view').innerHTML = `
+    ${pageHead(T('m.credits'), T('a.audit'))}
+    <div class="grid g2">
+      <div class="card"><div class="card-h"><h3>${T('cr.settings')}</h3></div>
+        <div class="form-grid">
+          <div class="field"><label>${T('cr.reg')}</label><input class="input" id="crReg" type="number" value="${cr.regCredits == null ? '' : cr.regCredits}" placeholder="—"></div>
+          <div class="field"><label>${T('cr.gen')}</label><input class="input" id="crGen" type="number" value="${cr.genCost == null ? '' : cr.genCost}" placeholder="1"></div>
+        </div>
+        <button class="btn btn-primary mt" onclick="saveCreditRules()">${T('c.save')}</button>
+      </div>
+      <div class="card"><div class="card-h"><h3>${T('cr.ledger')}</h3><span class="muted small">${fmtNum(ledger.length)}</span></div>
+        <div class="tbl-wrap" style="max-height:320px;overflow-y:auto"><table class="tbl" style="min-width:480px"><thead><tr><th>${T('c.date')}</th><th>${T('c.user')}</th><th>Δ</th><th>${T('c.type')}</th><th>${T('c.reason')}</th><th>${T('cr.balance')}</th></tr></thead>
+        <tbody>${ledger.slice(0, 60).map(l => { const u = DBA.find('users', l.userId); return `<tr>
+          <td class="small muted">${fmtDate(l.ts, true)}</td><td class="small">${u ? esc(u.name.fa) : '—'}</td>
+          <td style="color:${l.delta >= 0 ? 'var(--ok)' : 'var(--err)'};font-weight:800">${l.delta >= 0 ? '+' : ''}${fmtNum(l.delta)}</td>
+          <td class="small">${esc(l.type)}</td><td class="small muted">${esc(l.reason || '')}</td><td>${fmtNum(l.balanceAfter)}</td></tr>`; }).join('') || `<tr><td colspan="6" class="muted small">—</td></tr>`}</tbody></table></div>
+      </div>
+    </div>`;
+}
+function saveCreditRules() {
+  CFG.data.credits.regCredits = $id('crReg').value === '' ? null : Math.max(0, parseInt($id('crReg').value, 10) || 0);
+  CFG.data.credits.genCost = $id('crGen').value === '' ? null : Math.max(0, parseInt($id('crGen').value, 10) || 0);
+  CFG.save(); audit('update_credit_rules', 'hv_admin_cfg_v1', CFG.data.credits); toast('ok', T('g.saved'));
+}
+
+/* ============================================================
+   MODULE: Notifications
+   ============================================================ */
+function modNotif() {
+  const camps = (CFG.data.campaigns || []).slice().reverse();
+  $id('view').innerHTML = `
+    ${pageHead(T('m.notif'), T('n.push'),
+      `<button class="btn btn-primary btn-sm" onclick="notifForm()">${ico('plus')} ${T('n.compose')}</button>`)}
+    <div class="card"><div class="card-h"><h3>${T('n.history')}</h3></div>
+      ${camps.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${T('n.title')}</th><th>${T('n.target')}</th><th>${T('n.sent')}</th><th>${T('c.date')}</th></tr></thead>
+      <tbody>${camps.map(c => `<tr><td><b>${esc(c.title)}</b><div class="muted small">${esc(c.body || '')}</div></td>
+        <td>${badge(c.target, 'b-info')}</td><td>${fmtNum(c.sent)}</td><td class="small muted">${fmtDate(c.ts, true)}</td></tr>`).join('')}</tbody></table></div>` : emptyState('bell')}
+    </div>`;
+}
+function notifForm() {
+  openModal(T('n.compose'), `
+    <div class="field"><label>${T('n.title')}</label><input class="input" id="nfT"></div>
+    <div class="field mt"><label>${T('n.body')}</label><textarea class="textarea" id="nfB"></textarea></div>
+    <div class="field mt"><label>${T('n.target')}</label><select class="select" id="nfTarget">
+      <option value="all">${T('n.all')}</option><option value="pro">${T('n.pro')}</option><option value="free">${T('n.free')}</option><option value="staff">${T('n.role')}</option>
+    </select></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-primary" id="nfGo">${ico('send')} ${T('n.send')}</button>`);
+  $id('nfGo').onclick = () => {
+    const title = $id('nfT').value.trim(), body = $id('nfB').value.trim(), target = $id('nfTarget').value;
+    if (!title) return toast('warn', T('n.title'));
+    const users = DBA.all('users').filter(u => {
+      if (u.status !== 'active') return false;
+      if (target === 'staff') return isStaff(u);
+      if (target === 'pro') return (u.plan || 'free') !== 'free';
+      if (target === 'free') return (u.plan || 'free') === 'free';
+      return true;
+    });
+    users.forEach(u => notifyUser(u.id, title, body));
+    CFG.data.campaigns.unshift({ id: uid(), title, body, target, sent: users.length, ts: nowIso() });
+    CFG.save(); audit('send_notification', target, { sent: users.length, title });
+    closeModal(); modNotif(); toast('ok', T('n.sent') + ': ' + fmtNum(users.length));
+  };
+}
+
+/* ============================================================
+   MODULE: Coupons
+   ============================================================ */
+function modCoupons() {
+  const cps = CFG.data.coupons.slice().reverse();
+  $id('view').innerHTML = `
+    ${pageHead(T('m.coupons'), T('cp.hint'),
+      `<button class="btn btn-primary btn-sm" onclick="couponForm()">${ico('plus')} ${T('cp.new')}</button>`)}
+    <div class="card">${cps.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>
+      <th>${T('cp.code')}</th><th>${T('cp.kind')}</th><th>${T('cp.value')}</th><th>${T('cp.used')}</th><th>${T('cp.expires')}</th><th>${T('c.status')}</th><th>${T('c.actions')}</th>
+    </tr></thead><tbody>${cps.map(c => `<tr>
+      <td class="mono b">${esc(c.code)}</td>
+      <td class="small">${c.kind === 'percent' ? T('cp.percent') : c.kind === 'fixed' ? T('cp.fixed') : T('cp.credits')}</td>
+      <td>${c.kind === 'percent' ? fmtNum(c.value) + '٪' : money(c.value)}</td>
+      <td>${fmtNum(c.used || 0)} / ${c.maxUses ? fmtNum(c.maxUses) : '∞'}</td>
+      <td class="small muted">${c.expiresAt ? fmtDate(c.expiresAt) : '—'}</td>
+      <td>${c.enabled && (!c.expiresAt || new Date(c.expiresAt) >= new Date()) ? badge(T('c.enabled'), 'b-ok') : badge(T('c.disabled'), 'b-muted')}</td>
+      <td><div class="acts">
+        <button class="switch ${c.enabled ? 'on' : ''}" onclick="couponToggle('${c.id}')" aria-label="toggle"></button>
+        <button class="iconbtn" onclick="couponDelete('${c.id}')">${ico('trash')}</button>
+      </div></td></tr>`).join('')}</tbody></table></div>` : emptyState('gift')}</div>
+    <div class="card mt"><div class="card-h"><h3>${T('cp.used')}</h3></div>
+      ${(CFG.data.redemptions || []).length ? `<div class="tbl-wrap"><table class="tbl" style="min-width:480px"><thead><tr><th>${T('cp.code')}</th><th>${T('c.user')}</th><th>${T('c.date')}</th></tr></thead>
+      <tbody>${CFG.data.redemptions.slice(-20).reverse().map(r => { const u = DBA.find('users', r.userId); return `<tr><td class="mono">${esc(r.code)}</td><td class="small">${u ? esc(u.name.fa) : '—'}</td><td class="small muted">${fmtDate(r.ts, true)}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted small">—</p>'}
+    </div>`;
+}
+function couponToggle(id) { const c = CFG.data.coupons.find(x => x.id === id); c.enabled = !c.enabled; CFG.save(); audit('toggle_coupon', c.code, { enabled: c.enabled }); modCoupons(); }
+function couponDelete(id) {
+  const c = CFG.data.coupons.find(x => x.id === id);
+  confirmDlg(`${T('c.delete')}: ${c.code}؟`, () => { CFG.data.coupons = CFG.data.coupons.filter(x => x.id !== id); CFG.save(); audit('delete_coupon', c.code, {}); modCoupons(); }, { yes: T('c.delete') });
+}
+function couponForm() {
+  openModal(T('cp.new'), `
+    <div class="form-grid">
+      <div class="field"><label>${T('cp.code')}</label><input class="input" id="cpCode" dir="ltr" style="text-transform:uppercase"></div>
+      <div class="field"><label>${T('cp.kind')}</label><select class="select" id="cpKind">
+        <option value="percent">${T('cp.percent')}</option><option value="fixed">${T('cp.fixed')}</option><option value="credits">${T('cp.credits')}</option></select></div>
+      <div class="field"><label>${T('cp.value')}</label><input class="input" id="cpVal" type="number" min="1"></div>
+      <div class="field"><label>${T('cp.maxUses')}</label><input class="input" id="cpMax" type="number" min="1" placeholder="∞"></div>
+      <div class="field"><label>${T('cp.expires')}</label><input class="input" id="cpExp" type="date"></div>
+    </div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-primary" id="cpGo">${T('c.save')}</button>`);
+  $id('cpGo').onclick = () => {
+    const code = ($id('cpCode').value || '').trim().toUpperCase();
+    if (!code) return toast('warn', T('cp.code'));
+    if (CFG.data.coupons.some(c => c.code === code)) return toast('err', code);
+    const kind = $id('cpKind').value, value = parseInt($id('cpVal').value, 10);
+    if (!isFinite(value) || value <= 0 || (kind === 'percent' && value > 90)) return toast('warn', T('cp.value'));
+    CFG.data.coupons.push({ id: uid(), code, kind, value, maxUses: parseInt($id('cpMax').value, 10) || null, used: 0, expiresAt: $id('cpExp').value ? new Date($id('cpExp').value + 'T23:59:59').toISOString() : null, enabled: true });
+    CFG.save(); audit('create_coupon', code, { kind, value }); closeModal(); modCoupons(); toast('ok', T('g.saved'));
+  };
+}
+/* coupon validation shared with the app (server-side in production) */
+function validateCoupon(code) {
+  const c = (CFG.data.coupons || []).find(x => x.code === String(code || '').trim().toUpperCase());
+  if (!c || !c.enabled) return null;
+  if (c.expiresAt && new Date(c.expiresAt) < new Date()) return null;
+  if (c.maxUses && (c.used || 0) >= c.maxUses) return null;
+  return c;
+}
+function redeemCoupon(coupon, userId) {
+  coupon.used = (coupon.used || 0) + 1;
+  if (!CFG.data.redemptions) CFG.data.redemptions = [];
+  CFG.data.redemptions.push({ code: coupon.code, userId, ts: nowIso() });
+  CFG.save();
+}
+
+/* ============================================================
+   MODULE: Tickets
+   ============================================================ */
+const TICKET_STATUSES = ['open', 'in_progress', 'waiting', 'resolved', 'closed'];
+function modTickets() {
+  const ts = DBA.all('tickets').slice().reverse();
+  const stLbl = s => ({ open: T('t.statusOpen'), in_progress: T('t.statusProg'), waiting: T('t.statusWait'), resolved: T('t.statusRes'), closed: T('t.statusClosed') }[s] || s);
+  $id('view').innerHTML = `
+    ${pageHead(T('m.tickets'), `${fmtNum(ts.filter(t => t.status === 'open').length)} ${T('t.statusOpen')} / ${fmtNum(ts.length)}`)}
+    <div class="card">${ts.length ? ts.map(t => `
+      <div class="hl-row"><div class="hi">${ico('headset')}</div>
+        <div style="flex:1;min-width:0"><b class="small">${esc(t.subject)}</b>
+          <p>${esc(t.name)} · ${esc(t.email)} · ${fmtDate(t.ts, true)}</p>
+          ${(t.replies || []).length ? `<p class="small" style="color:var(--accent)">${ico('send')} ${fmtNum(t.replies.length)} — ${esc((t.replies[t.replies.length - 1] || {}).text || '')}</p>` : ''}
+        </div>
+        <select class="select small" style="width:auto;padding:6px 30px 6px 10px" onchange="ticketStatus('${t.id}',this.value)">
+          ${TICKET_STATUSES.map(s => `<option value="${s}" ${t.status === s ? 'selected' : ''}>${stLbl(s)}</option>`).join('')}
+        </select>
+        <button class="btn btn-outline btn-sm" onclick="ticketReply('${t.id}')">${T('t.reply')}</button>
+      </div>`).join('') : emptyState('headset')}</div>`;
+}
+function ticketStatus(id, status) {
+  DBA.update('tickets', id, { status, updatedAt: nowIso() });
+  audit('ticket_status', id, { status }); modTickets(); toast('ok', T('g.saved'));
+}
+function ticketReply(id) {
+  const t = DBA.find('tickets', id); if (!t) return;
+  openModal(`${T('t.reply')} — ${esc(t.subject)}`, `
+    <p class="muted small mb">${esc(t.body)}</p>
+    ${(t.replies || []).map(r => `<div class="note mb"><div><b class="small">${esc(r.author)}</b> <span class="muted small">${fmtDate(r.ts, true)}</span><p class="small mt">${esc(r.text)}</p></div></div>`).join('')}
+    <div class="field"><label>${T('t.reply')}</label><textarea class="textarea" id="trText"></textarea></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${T('c.cancel')}</button>
+     <button class="btn btn-primary" id="trGo">${ico('send')} ${T('t.sendReply')}</button>`);
+  $id('trGo').onclick = () => {
+    const text = $id('trText').value.trim(); if (!text) return;
+    if (!t.replies) t.replies = [];
+    t.replies.push({ text, author: S.user.name.fa, ts: nowIso() });
+    t.status = t.status === 'open' ? 'in_progress' : t.status;
+    DBA.save();
+    if (t.userId) notifyUser(t.userId, T('t.reply') + ': ' + t.subject, text);
+    audit('ticket_reply', id, { len: text.length });
+    closeModal(); modTickets(); toast('ok', T('g.saved'));
+  };
+}
+
+/* ============================================================
+   MODULE: App configuration
+   ============================================================ */
+function modConfig() {
+  const a = CFG.data.app;
+  const f = (id, label, val, type, dir) => `<div class="field"><label>${esc(label)}</label><input class="input" id="${id}" type="${type || 'text'}" value="${esc(val == null ? '' : val)}" ${dir ? 'dir="' + dir + '"' : ''}></div>`;
+  $id('view').innerHTML = `
+    ${pageHead(T('m.config'), T('sec.hint'),
+      `<button class="btn btn-outline btn-sm" onclick="CFG.restorePrompt()" ${CFG.data.versions.length ? '' : 'disabled'}>${ico('history')} ${T('c.rollback')}</button>
+       <button class="btn btn-primary btn-sm" onclick="saveAppConfig(true)">${ico('send')} ${T('c.publish')}</button>`)}
+    <div class="grid g2">
+      <div class="card"><div class="card-h"><h3>${T('cfg.app')}</h3></div>
+        <div class="form-grid">
+          ${f('cfAppName', T('cfg.appName'), a.appName)}
+          ${f('cfTagline', T('cfg.tagline'), a.tagline)}
+          ${f('cfHeroT', T('cfg.heroT'), a.heroTitle)}
+          ${f('cfHeroS', T('cfg.heroS'), a.heroSub)}
+          ${f('cfEmail', T('cfg.email'), a.supportEmail, 'email', 'ltr')}
+          ${f('cfSocial', T('cfg.social'), a.socials, 'text', 'ltr')}
+          <div class="field"><label>${T('cfg.lang')}</label><select class="select" id="cfLang">
+            ${['fa', 'en'].map(l => `<option value="${l}" ${a.defaultLang === l ? 'selected' : ''}>${l === 'fa' ? 'فارسی' : 'English'}</option>`).join('')}</select></div>
+          ${f('cfNotice', T('cfg.notice'), a.notice)}
+        </div>
+      </div>
+      <div>
+        <div class="card"><div class="card-h"><h3>${T('cfg.maint')}</h3>
+          <button class="switch ${a.maintenance && a.maintenance.on ? 'on' : ''}" onclick="CFG.data.app.maintenance.on=!CFG.data.app.maintenance.on;CFG.save();audit('toggle_maintenance','app',{on:CFG.data.app.maintenance.on});modConfig()" aria-label="toggle"></button></div>
+          ${f('cfMaintMsg', T('cfg.maintMsg'), (a.maintenance || {}).msg)}
+        </div>
+        <div class="card mt"><div class="card-h"><h3>${T('cfg.ver')}</h3></div>
+          <div class="form-grid">
+            ${f('cfMinVer', T('cfg.ver'), a.minVersion, 'text', 'ltr')}
+            <div class="field"><label>${T('cfg.force')}</label><button class="switch ${a.forceUpdate ? 'on' : ''}" id="cfForce" onclick="this.classList.toggle('on')" aria-label="toggle"></button></div>
+            ${f('cfTerms', 'Terms URL', a.termsUrl, 'url', 'ltr')}
+            ${f('cfPrivacy', 'Privacy URL', a.privacyUrl, 'url', 'ltr')}
+          </div>
+          <button class="btn btn-primary mt" onclick="saveAppConfig(false)">${T('c.save')}</button>
+        </div>
+        <div class="card mt"><div class="card-h"><h3>${T('cfg.versions')}</h3></div>
+          ${CFG.data.versions.length ? CFG.data.versions.slice(0, 8).map(v => `<div class="kv"><span class="k">${esc(v.label)} <span class="muted small">${fmtDate(v.ts, true)}</span></span>
+            <button class="btn btn-outline btn-sm" onclick="CFG.restore('${v.id}');modConfig()">${T('c.rollback')}</button></div>`).join('') : '<p class="muted small">—</p>'}
+        </div>
+      </div>
+    </div>`;
+}
+function saveAppConfig(publish) {
+  const a = CFG.data.app;
+  a.appName = $id('cfAppName').value.trim() || null;
+  a.tagline = $id('cfTagline').value.trim() || null;
+  a.heroTitle = $id('cfHeroT').value.trim() || null;
+  a.heroSub = $id('cfHeroS').value.trim() || null;
+  a.supportEmail = $id('cfEmail').value.trim() || null;
+  a.socials = $id('cfSocial').value.trim() || null;
+  a.defaultLang = $id('cfLang').value;
+  a.notice = $id('cfNotice').value.trim() || null;
+  a.maintenance = { on: a.maintenance && a.maintenance.on, msg: $id('cfMaintMsg').value.trim() || null };
+  a.minVersion = $id('cfMinVer').value.trim() || null;
+  a.forceUpdate = $id('cfForce').classList.contains('on');
+  a.termsUrl = $id('cfTerms').value.trim() || null;
+  a.privacyUrl = $id('cfPrivacy').value.trim() || null;
+  CFG.save(); audit('update_app_config', 'hv_admin_cfg_v1', {});
+  if (publish) CFG.publish('app-config');
+  else toast('ok', T('g.saved'));
+  modConfig();
+}
+CFG.restorePrompt = () => {
+  const v = CFG.data.versions[0]; if (!v) return;
+  confirmDlg(T('cfg.restored'), () => { CFG.restore(v.id); modConfig(); renderNav(); }, { yes: T('c.rollback') });
+};
+
+/* ============================================================
+   MODULE: Audit log
+   ============================================================ */
+function modAudit() {
+  const logs = DBA.all('auditLogs').slice().reverse();
+  $id('view').innerHTML = `
+    ${pageHead(T('m.audit'), T('a.audit'),
+      `<button class="btn btn-outline btn-sm" onclick="exportAudit()">${ico('download')} ${T('c.export')}</button>`)}
+    <div class="card">${logs.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>
+      <th>${T('c.date')}</th><th>${T('a.actor')}</th><th>${T('a.action')}</th><th>${T('a.target')}</th><th>meta</th>
+    </tr></thead><tbody>${logs.slice(0, 80).map(l => { const u = DBA.find('users', l.actorId); return `<tr>
+      <td class="small muted">${fmtDate(l.ts, true)}</td><td class="small">${u ? esc(u.name.fa) : esc(l.actorId)}</td>
+      <td>${badge(l.action, { publish_config: 'b-accent', suspend_user: 'b-err', delete_style: 'b-err', send_notification: 'b-info' }[l.action] || 'b-muted')}</td>
+      <td class="small mono">${esc(l.target || '')}</td><td class="small muted mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(l.meta ? JSON.stringify(l.meta) : '')}</td>
+    </tr>`; }).join('')}</tbody></table></div>` : emptyState('history')}</div>`;
+}
+function exportAudit() {
+  const logs = DBA.all('auditLogs');
+  download('hairvision-audit-' + new Date().toISOString().slice(0, 10) + '.csv',
+    toCsv(logs, [{ key: 'ts', label: 'date' }, { key: 'actorId', label: 'actor' }, { key: 'action', label: 'action' }, { key: 'target', label: 'target' }, { key: 'meta', label: 'meta', val: r => r.meta ? JSON.stringify(r.meta) : '' }]), 'text/csv');
+}
+
+/* ============================================================
+   MODULE: System & backup
+   ============================================================ */
+function modSystem() {
+  const tables = Object.keys(DBA.data || {}).filter(k => Array.isArray(DBA.data[k]));
+  const sizeKb = Math.round((localStorage.getItem(DBA.KEY) || '').length / 1024);
+  const cfgKb = Math.round((localStorage.getItem(CFG.KEY) || '').length / 1024);
+  $id('view').innerHTML = `
+    ${pageHead(T('m.system'))}
+    <div class="grid g2">
+      <div class="card"><div class="card-h"><h3>${T('y.checks')}</h3></div>
+        ${[
+          ['localStorage', typeof localStorage !== 'undefined'],
+          ['WebCrypto SHA-256', !!(window.crypto && crypto.subtle)],
+          ['Shared store (hv_db_v1)', !!DBA.data],
+          ['Config store (hv_admin_cfg_v1)', !!CFG.data],
+          ['Catalog snapshot', DBA.all('catalogSnapshot').length > 0]
+        ].map(x => `<div class="kv"><span class="k">${esc(x[0])}</span><span>${badge(x[1] ? 'OK' : 'FAIL', x[1] ? 'b-ok' : 'b-err')}</span></div>`).join('')}
+        <div class="kv mt"><span class="k">${T('h.storage')}</span><span>${fmtNum(sizeKb)} KB + ${fmtNum(cfgKb)} KB</span></div>
+      </div>
+      <div class="card"><div class="card-h"><h3>${T('y.tables')}</h3></div>
+        <div class="tbl-wrap" style="max-height:260px;overflow-y:auto"><table class="tbl" style="min-width:320px"><thead><tr><th>table</th><th>${T('misc.rows')}</th></tr></thead>
+        <tbody>${tables.map(t => `<tr><td class="mono small">${esc(t)}</td><td>${fmtNum(DBA.all(t).length)}</td></tr>`).join('')}</tbody></table></div>
+      </div>
+      <div class="card"><div class="card-h"><h3>${T('y.backup')}</h3></div>
+        <div class="row wrap" style="gap:8px">
+          <button class="btn btn-primary" onclick="backupStore()">${ico('download')} ${T('y.download')}</button>
+          <label class="btn btn-outline" style="cursor:pointer">${ico('upload')} ${T('y.restore')}<input type="file" id="restoreFile" accept=".json" style="display:none" onchange="restoreStore(this)"></label>
+        </div>
+        <div class="note warn mt">${ico('alert')}<div>${T('y.restoreOk')}</div></div>
+      </div>
+      <div class="card"><div class="card-h"><h3>${T('y.wipe')}</h3></div>
+        <p class="muted small">${T('g.confirmWipe')}</p>
+        <button class="btn btn-danger mt" onclick="wipeStore()">${ico('trash')} ${T('y.wipe')}</button>
+      </div>
+    </div>`;
+}
+function backupStore() {
+  download('hairvision-backup-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.json',
+    JSON.stringify({ db: DBA.data, cfg: CFG.data }, null, 2));
+  audit('backup_download', 'hv_db_v1', {});
+}
+function restoreStore(input) {
+  const file = input.files[0]; if (!file) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const parsed = JSON.parse(rd.result);
+      if (!parsed.db || !parsed.db.users) throw new Error('bad backup');
+      confirmDlg(T('y.restoreOk'), () => {
+        DBA.data = parsed.db; DBA.save();
+        if (parsed.cfg) { CFG.data = Object.assign(CFG.def(), parsed.cfg); CFG.save(); }
+        audit('restore_backup', 'hv_db_v1', {});
+        toast('ok', T('y.restoreOk')); renderNav(); modSystem();
+      }, { yes: T('c.confirm') });
+    } catch (e) { toast('err', 'invalid backup file'); }
+  };
+  rd.readAsText(file);
+}
+function wipeStore() {
+  const name = prompt(T('g.confirmWipe'), '');
+  if (name !== 'HairVision' && name !== 'هیرویژن') return toast('warn', T('c.cancel'));
+  localStorage.removeItem(DBA.KEY);
+  localStorage.removeItem('hv_session');
+  audit('wipe_store', 'hv_db_v1', {});
+  toast('ok', T('g.saved'));
+  adminLogout();
+}
+
+/* ============================================================
+   AUTH + BOOT
+   ============================================================ */
+const loginTries = {};
+function applyAdminLang() {
+  document.documentElement.lang = S.lang;
+  document.documentElement.dir = S.lang === 'fa' ? 'rtl' : 'ltr';
+  $id('langBtn').textContent = S.lang === 'fa' ? 'EN' : 'FA';
+  ['lgSub', 'lgEmailL', 'lgPassL', 'lgGo'].forEach((id, i) => {
+    const el = $id(id); if (!el) return;
+    if (i === 0) el.textContent = T('app.sub'); else if (i === 1) el.textContent = T('lg.email');
+    else if (i === 2) el.textContent = T('lg.pass'); else el.textContent = T('app.login');
+  });
+  $id('lgNote').textContent = T('lg.note');
+  const lgWarnEl = $id('loginWarn');
+  if (lgWarnEl) { lgWarnEl.innerHTML = DBA.data ? '' : T('lg.warn'); lgWarnEl.style.display = DBA.data ? 'none' : 'block'; }
+  if (S.user) { renderNav(); renderPage(); }
+}
+function applyAdminTheme() {
+  document.documentElement.setAttribute('data-theme', S.theme);
+  $id('themeBtn').textContent = S.theme === 'dark' ? '☀' : '◐';
+}
+function adminLogout() {
+  sessionStorage.removeItem('hv_admin_session');
+  S.user = null;
+  $id('shell').classList.remove('open');
+  $id('loginScreen').style.display = 'grid';
+}
+async function tryLogin() {
+  if (!DBA.data) { $id('loginWarn').innerHTML = T('lg.warn'); $id('loginWarn').style.display = 'block'; return; }
+  const email = $id('lgEmail').value.trim().toLowerCase();
+  const pw = $id('lgPass').value;
+  const now = Date.now();
+  loginTries[email] = (loginTries[email] || []).filter(t => now - t < 60000);
+  if (loginTries[email].length >= 6) return showLoginErr(T('lg.errRate'));
+  loginTries[email].push(now);
+  const u = DBA.q('users', x => x.email.toLowerCase() === email)[0];
+  const ok = u ? await verifyPw(pw, u) : false;
+  if (!ok) return showLoginErr(T('lg.errCreds'));
+  if (!isStaff(u)) return showLoginErr(T('lg.errStaff'));
+  loginTries[email] = [];
+  S.user = u;
+  sessionStorage.setItem('hv_admin_session', JSON.stringify({ userId: u.id, ts: nowIso() }));
+  enterConsole();
+  audit('admin_login', email, { roles: userRoles(u) });
+}
+function showLoginErr(msg) {
+  const box = $id('loginErr');
+  box.style.display = 'block';
+  box.innerHTML = `<div class="note warn mt" style="margin-top:0">${ico('alert')}<div>${esc(msg)}</div></div>`;
+}
+function enterConsole() {
+  $id('loginScreen').style.display = 'none';
+  $id('shell').classList.add('open');
+  const roles = userRoles(S.user);
+  S.role = roles[0];
+  $id('suA').textContent = esc((S.user.name.fa || '?').slice(0, 1));
+  $id('suN').textContent = S.user.name.fa;
+  $id('suR').textContent = roles.map(roleLabel).join(' · ');
+  $id('sbName').textContent = CFG.data.app.appName || 'HairVision';
+  $id('sbRole').textContent = (S.role || 'admin').toUpperCase() + ' CONSOLE';
+  const nb = $id('noticeBar');
+  const notice = CFG.data.app.notice;
+  nb.style.display = notice ? 'flex' : 'none';
+  nb.innerHTML = notice ? `${ico('bell')}<span>${esc(notice)}</span>` : '';
+  renderNav();
+  S.page = can('dash') ? 'dash' : (NAV.filter(n => n.key && can(n.key))[0] || { key: 'dash' }).key;
+  renderPage();
+}
+/* ---------- wire up ---------- */
+$id('lgGo').addEventListener('click', tryLogin);
+$id('lgPass').addEventListener('keydown', e => { if (e.key === 'Enter') tryLogin(); });
+$id('lgLang').addEventListener('click', () => { S.lang = S.lang === 'fa' ? 'en' : 'fa'; localStorage.setItem('hv_admin_lang', S.lang); applyAdminLang(); });
+$id('lgTheme').addEventListener('click', () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hv_admin_theme', S.theme); applyAdminTheme(); });
+$id('langBtn').addEventListener('click', () => { S.lang = S.lang === 'fa' ? 'en' : 'fa'; localStorage.setItem('hv_admin_lang', S.lang); applyAdminLang(); });
+$id('themeBtn').addEventListener('click', () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('hv_admin_theme', S.theme); applyAdminTheme(); });
+$id('refreshBtn').addEventListener('click', () => { DBA.load(); CFG.load(); renderNav(); renderPage(); toast('info', T('c.refresh')); });
+$id('menuBtn').addEventListener('click', () => {
+  const open = !$id('sidebar').classList.contains('open');
+  $id('sidebar').classList.toggle('open', open);
+  $id('sideMask').classList.toggle('open', open);
+});
+$id('sideMask').addEventListener('click', closeSide);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSide(); });
+$id('navBox').addEventListener('click', e => { if (e.target.closest('.nav-item')) closeSide(); });
+function closeSide() {
+  const sb = $id('sidebar'), m = $id('sideMask');
+  if (sb) sb.classList.remove('open');
+  if (m) m.classList.remove('open');
+}
+/* ---------- init ---------- */
+CFG.load();
+DBA.load();
+applyAdminTheme();
+applyAdminLang();
+(function restoreSession() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem('hv_admin_session') || 'null');
+    if (s && s.userId && DBA.data) {
+      const u = DBA.find('users', s.userId);
+      if (u && isStaff(u)) { S.user = u; enterConsole(); }
+    }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

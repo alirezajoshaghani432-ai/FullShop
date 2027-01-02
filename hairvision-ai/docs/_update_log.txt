@@ -1,0 +1,12 @@
+brand README.md: 2
+brand docs/API-SPEC.md: 0
+brand docs/ARCHITECTURE.md: 1
+brand docs/KNOWN-LIMITATIONS.md: 1
+brand docs/TEST-REPORT.md: 1
+brand docs/USER-GUIDES.md: 1
+ok(1) docs/TEST-REPORT.md: | کل تست‌های خودکار داخلی | **36** |
+ok(1) docs/TEST-REPORT.md: | پاس‌شده | **36** ✅ |
+ok(1) docs/TEST-REPORT.md: ## ۲. فهرست ۳۶ تست خودکار (داخل اپ: `#/admin
+ok(1) docs/TEST-REPORT.md: | 36 | roles: barber cannot promote himself 
+ok(1) docs/TEST-REPORT.md: تست‌ها روی یک snapshot عمیق از فروشگاه داده 
+ok API-SPEC: payment section appended
